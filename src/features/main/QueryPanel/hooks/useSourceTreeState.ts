@@ -106,6 +106,39 @@ type UseSourceTreeStateResult = {
   openObjectByTarget: (target: { sourceId: string; objectName: string }) => Promise<void>;
 };
 
+// 从已展开节点 ID 列表中提取指定数据源下已展开的分组类型。
+function collectExpandedGroupTypesForSource(expandedNodeIds: string[], sourceId: string): string[] {
+  const prefix = `group:${sourceId}:`;
+  const groupTypes = new Set<string>();
+  expandedNodeIds.forEach((nodeId) => {
+    if (!nodeId.startsWith(prefix)) return;
+    const groupType = nodeId.slice(prefix.length).trim();
+    if (groupType) groupTypes.add(groupType);
+  });
+  return [...groupTypes];
+}
+
+// 从已展开节点 ID 列表中提取指定数据源下已展开的表/视图对象名（含子目录展开态）。
+function collectExpandedObjectNamesForSource(expandedNodeIds: string[], sourceId: string): string[] {
+  const objectPrefix = `object:${sourceId}:`;
+  const folderPrefix = `object-folder:${sourceId}:`;
+  const objectNames = new Set<string>();
+  expandedNodeIds.forEach((nodeId) => {
+    if (nodeId.startsWith(objectPrefix)) {
+      const name = nodeId.slice(objectPrefix.length).trim();
+      if (name) objectNames.add(name);
+      return;
+    }
+    if (nodeId.startsWith(folderPrefix)) {
+      const rest = nodeId.slice(folderPrefix.length);
+      const lastColon = rest.lastIndexOf(":");
+      const name = (lastColon > 0 ? rest.slice(0, lastColon) : rest).trim();
+      if (name) objectNames.add(name);
+    }
+  });
+  return [...objectNames];
+}
+
 // 创建空树状态：统一初始化所有分桶字段。
 function createEmptyTreeState(focusedSourceId: string, selectedNodeId = ""): SourceTreeState {
   return {
@@ -153,6 +186,12 @@ export function useSourceTreeState({
       expandedNodeIds: initialTreeUiState.expandedNodeIds
     };
   });
+  // 最新树状态引用：供异步强制刷新流程读取当前已展开节点，避免闭包过期。
+  const treeStateRef = useRef<SourceTreeState>(treeState);
+  treeStateRef.current = treeState;
+  // 子级刷新函数引用：保持 loadSourceChildren 回调引用稳定，避免触发恢复副作用重跑。
+  const loadGroupItemsRef = useRef<(source: SalesforceSource, groupType: string, forceRefresh?: boolean) => Promise<QueryTreeNode[]>>(async () => []);
+  const loadObjectFieldsRef = useRef<(source: SalesforceSource, objectName: string, forceRefresh?: boolean) => Promise<ObjectField[]>>(async () => []);
   // 数据源请求版本：仅允许最后一次请求写回状态，避免旧请求结果覆盖新结果。
   const sourceRequestVersionRef = useRef<Record<string, number>>({});
   // 数据源在途请求：同一 source 正在加载时直接复用同一个 Promise，避免重复打远端。
@@ -437,6 +476,36 @@ export function useSourceTreeState({
               groupErrorByKey: nextGroupErrorByKey
             };
           });
+
+          // 行内注释：强刷数据源后，自动重拉当前已展开的分组与表结构，直接体现表增删与列结构变更。
+          if (forceRefresh) {
+            const expandedIds = treeStateRef.current.expandedNodeIds;
+            const expandedGroupTypes = collectExpandedGroupTypesForSource(expandedIds, sourceId)
+              .filter((groupType) => groupType !== "tables");
+            const validTableNames = new Set(objects.map((item) => item.name));
+            const expandedObjectNames = collectExpandedObjectNamesForSource(expandedIds, sourceId);
+
+            const refreshedGroupNodes = await Promise.all(
+              expandedGroupTypes.map((groupType) =>
+                loadGroupItemsRef.current(source, groupType, true).catch(() => [] as QueryTreeNode[])
+              )
+            );
+            const refreshedViewNames = new Set(
+              refreshedGroupNodes
+                .flat()
+                .filter((item): item is Extract<QueryTreeNode, { kind: "object" }> => item.kind === "object")
+                .map((item) => item.objectName)
+            );
+
+            const objectsToRefresh = expandedObjectNames.filter(
+              (name) => validTableNames.has(name) || refreshedViewNames.has(name)
+            );
+            if (objectsToRefresh.length > 0 && isLatestSourceRequest()) {
+              await Promise.all(
+                objectsToRefresh.map((name) => loadObjectFieldsRef.current(source, name, true).catch(() => []))
+              );
+            }
+          }
           return objects;
         } catch (error) {
           if (!isLatestSourceRequest()) return [];
@@ -448,6 +517,9 @@ export function useSourceTreeState({
               [sourceId]: false
             }
           }));
+          if (forceRefresh) {
+            throw error;
+          }
           return [];
         } finally {
           delete sourceLoadingPromiseRef.current[sourceId]; // 行内注释：当前轮请求结束后释放占位，允许后续再次手动刷新。
@@ -513,7 +585,7 @@ export function useSourceTreeState({
           && (subFolders.includes("keys") || subFolders.includes("indexes"));
 
         const [describe, ddl] = await Promise.all([
-          runQuerySourceRequestWithRetry(source, () => api.describeObject(source.id, objectName)),
+          runQuerySourceRequestWithRetry(source, () => api.describeObject(source.id, objectName, forceRefresh)),
           needsDdl
             ? api.getObjectDdl(source.id, objectName).catch(() => null)
             : Promise.resolve(null)
@@ -537,7 +609,7 @@ export function useSourceTreeState({
           }
         }));
         return fields;
-      } catch {
+      } catch (error) {
         setTreeState((current) => ({
           ...current,
           objectFieldsLoadingByKey: {
@@ -545,6 +617,9 @@ export function useSourceTreeState({
             [cacheKey]: false
           }
         }));
+        if (forceRefresh) {
+          throw error;
+        }
         return [];
       }
     },
@@ -609,6 +684,24 @@ export function useSourceTreeState({
             [groupKey]: false
           }
         }));
+
+        // 行内注释：强制刷新视图分组时，同步重拉已展开视图节点的列结构，避免展开项变空。
+        if (forceRefresh && groupType === "views") {
+          const validViewNames = new Set(
+            nodes
+              .filter((item): item is Extract<QueryTreeNode, { kind: "object" }> => item.kind === "object")
+              .map((item) => item.objectName)
+          );
+          const expandedViewNames = collectExpandedObjectNamesForSource(
+            treeStateRef.current.expandedNodeIds,
+            source.id
+          ).filter((name) => validViewNames.has(name));
+          if (expandedViewNames.length > 0) {
+            await Promise.all(
+              expandedViewNames.map((viewName) => loadObjectFields(source, viewName, true).catch(() => []))
+            );
+          }
+        }
         return nodes;
       } catch (error) {
         setTreeState((current) => ({
@@ -622,11 +715,18 @@ export function useSourceTreeState({
             [groupKey]: String(error)
           }
         }));
+        if (forceRefresh) {
+          throw error;
+        }
         return [];
       }
     },
     [treeState.groupItemsByKey]
   );
+
+  // 同步最新子级加载函数引用，供数据源整库强制刷新时直接调用。
+  loadObjectFieldsRef.current = loadObjectFields;
+  loadGroupItemsRef.current = loadGroupItems;
 
   // 确保 source/group/object 节点展开：先写入展开态，再按需补拉子节点。
   const ensureNodeExpanded = useCallback(

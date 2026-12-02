@@ -483,12 +483,13 @@ export function useMainPageQueryPanel({
     : {};
   const activeTabHasPendingChanges = renderActiveTab ? hasPendingChanges(renderActiveTab) : false;
 
-  // 强制刷新单个 MySQL 对象的字段元数据与 DDL，并同步已打开 Tab。
+  // 强制刷新单个 MySQL 对象的字段元数据与 DDL，并同步已打开 Tab（支持跨数据源指定 sourceId）。
   const refreshMysqlObjectMetadata = useCallback(
-    async (objectName: string) => {
-      const sourceId = selectedSourceId.trim();
+    async (objectName: string, sourceIdOverride?: string) => {
+      const sourceId = (sourceIdOverride || selectedSourceId).trim();
       const normalizedObjectName = objectName.trim();
-      const normalizedSourceType = (selectedSource?.sourceType || "salesforce").toLowerCase();
+      const targetSource = sources.find((item) => item.id === sourceId) || (sourceId === selectedSourceId ? selectedSource : null);
+      const normalizedSourceType = (targetSource?.sourceType || "salesforce").toLowerCase();
       if (!sourceId) {
         throw new Error("请先选择数据源。");
       }
@@ -511,17 +512,8 @@ export function useMainPageQueryPanel({
       patchTab(targetBindingKey, (tab) => ({ ...tab, loading: true }));
 
       try {
-        const refreshedObjects = await queryClient.fetchQuery({
-          queryKey: ["objects", sourceId],
-          staleTime: 0,
-          // 对象级刷新复用现有后端强刷链路：更新对象列表缓存并清空该数据源全部元数据缓存。
-          queryFn: () => api.refreshObjects(sourceId)
-        });
-        if (!refreshedObjects.some((item) => item.name === normalizedObjectName)) {
-          throw new Error(`刷新后未找到表：${normalizedObjectName}`);
-        }
-
-        const describe = await api.describeObject(sourceId, normalizedObjectName);
+        // 行内注释：显式传入 forceRefresh=true，直接回源拉取最新字段元数据并覆盖 SQLite 缓存。
+        const describe = await api.describeObject(sourceId, normalizedObjectName, true);
         const visibility = await loadColumnVisibilityFromDb(sourceId, normalizedObjectName, describe);
         const ddl = await api.getObjectDdl(sourceId, normalizedObjectName);
 
@@ -559,7 +551,7 @@ export function useMainPageQueryPanel({
         throw error;
       }
     },
-    [selectedSourceId, selectedSource, setMysqlDdlMap, patchTab, queryClient, loadColumnVisibilityFromDb, queryTabData]
+    [selectedSourceId, selectedSource, sources, setMysqlDdlMap, patchTab, loadColumnVisibilityFromDb, queryTabData]
   );
 
   // 当前激活工作区 Tab：用于解析默认工作数据源。

@@ -36,7 +36,7 @@ type QuerySourceTreeProps = {
   // 提示消息回调。
   onNotify?: (message: string, tone?: "success" | "error") => void;
   // 刷新指定 MySQL 表的字段元数据与 DDL。
-  onRefreshMysqlObjectMetadata: (objectName: string) => Promise<unknown>;
+  onRefreshMysqlObjectMetadata: (objectName: string, sourceId?: string) => Promise<unknown>;
   // 强刷指定数据源后同步工作区缓存与已打开 Tab。
   onRefreshSourceWorkspace?: (sourceId: string) => Promise<void>;
   // 不可查询对象提示。
@@ -383,18 +383,26 @@ export function QuerySourceTree({
         onRefreshSource: (source) => {
           setNodeContextMenu(null);
           void (async () => {
-            await refreshSourceById(source.id);
-            if (onRefreshSourceWorkspace) {
-              await onRefreshSourceWorkspace(source.id);
+            try {
+              await refreshSourceById(source.id);
+              if (onRefreshSourceWorkspace) {
+                await onRefreshSourceWorkspace(source.id);
+              }
+              onNotify?.(`已刷新数据源 ${source.name}`, "success");
+            } catch (error) {
+              onNotify?.(`刷新数据源失败：${String(error)}`, "error");
             }
-            onNotify?.(`已刷新数据源 ${source.name}`, "success");
           })();
         },
         onRefreshGroup: (source, groupType) => {
           setNodeContextMenu(null);
           void (async () => {
-            await refreshGroupItems(source.id, groupType);
-            onNotify?.(`已刷新 ${groupType} 列表`, "success");
+            try {
+              await refreshGroupItems(source.id, groupType);
+              onNotify?.(`已刷新 ${groupType} 列表`, "success");
+            } catch (error) {
+              onNotify?.(`刷新 ${groupType} 列表失败：${String(error)}`, "error");
+            }
           })();
         },
         onTestSourceConnection: (source) => {
@@ -476,7 +484,7 @@ export function QuerySourceTree({
               await refreshObjectColumns(source.id, objectName);
               const driver = getDataSourceDriver(source.sourceType);
               if (driver.capabilities.supportsDdl) {
-                await onRefreshMysqlObjectMetadata(objectName);
+                await onRefreshMysqlObjectMetadata(objectName, source.id);
               }
               onNotify?.(`已刷新表 ${objectName} 结构`, "success");
             } catch (error) {
@@ -640,9 +648,13 @@ export function QuerySourceTree({
         onSuccess={() => {
           const targetSourceId = tableDesignerModal.sourceId;
           void (async () => {
-            await refreshSourceById(targetSourceId);
-            if (onRefreshSourceWorkspace) {
-              await onRefreshSourceWorkspace(targetSourceId);
+            try {
+              await refreshSourceById(targetSourceId);
+              if (onRefreshSourceWorkspace) {
+                await onRefreshSourceWorkspace(targetSourceId);
+              }
+            } catch {
+              // 行内注释：树节点内已写入错误状态，避免未捕获 Promise 拒绝。
             }
           })();
         }}

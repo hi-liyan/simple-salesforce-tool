@@ -220,19 +220,26 @@ pub async fn describe_object(
     state: State<'_, AppState>,
     source_id: String,
     object_name: String,
+    force_refresh: Option<bool>,
 ) -> Result<ObjectDescribe, String> {
-    // 先读 SQLite 元数据缓存，命中时直接返回，避免重复请求远端。
-    let cached_describe = state
-        .storage
-        .read(|connection| {
-            db::read_source_metadata_cache(
-                connection,
-                &source_id,
-                METADATA_TYPE_OBJECT_DESCRIBE,
-                Some(&object_name),
-            )
-        })
-        .map_err(AppError::to_string_error)?;
+    // 显式强制刷新时跳过 SQLite 缓存，直接回源拉取最新表结构并覆盖本地缓存。
+    let should_bypass_cache = force_refresh.unwrap_or(false);
+    let cached_describe = if should_bypass_cache {
+        None
+    } else {
+        // 先读 SQLite 元数据缓存，命中时直接返回，避免重复请求远端。
+        state
+            .storage
+            .read(|connection| {
+                db::read_source_metadata_cache(
+                    connection,
+                    &source_id,
+                    METADATA_TYPE_OBJECT_DESCRIBE,
+                    Some(&object_name),
+                )
+            })
+            .map_err(AppError::to_string_error)?
+    };
     if let Some(payload) = cached_describe {
         match serde_json::from_str::<ObjectDescribe>(&payload) {
             Ok(describe) => {

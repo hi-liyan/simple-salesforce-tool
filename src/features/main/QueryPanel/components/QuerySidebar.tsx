@@ -32,7 +32,7 @@ type QuerySidebarProps = {
   // 点击不可查询徽标回调。
   onNotQueryableObjectClick?: (item: SalesforceObject) => void;
   // 刷新指定 MySQL 对象的字段元数据与 DDL。
-  onRefreshMysqlObjectMetadata: (objectName: string) => Promise<{ describe: ObjectDescribe; ddl: ObjectDdl }>;
+  onRefreshMysqlObjectMetadata: (objectName: string, sourceId?: string) => Promise<{ describe: ObjectDescribe; ddl: ObjectDdl }>;
   // 对象列表展示模式：`list` 为原列表，`tree` 为树形展开字段。
   objectListMode?: "list" | "tree";
   // 当前激活工作区对应的树定位目标。

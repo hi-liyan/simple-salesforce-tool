@@ -475,7 +475,7 @@ pub fn save_workspace_snapshot(
     Ok(())
 }
 
-/// 从数据源记录中读取 provider 运行时所需的 secret。
+/// 从数据源记录中读取并解密 provider 运行时所需的 secret 明文。
 fn read_runtime_source_secret(
     connection: &Connection,
     record: &source_repo::SourceRecord,
@@ -484,14 +484,8 @@ fn read_runtime_source_secret(
     let Some(bundle_id) = &record.secret_bundle_id else {
         return Ok(None);
     };
-    connection
-        .query_row(
-            "SELECT cipher_text FROM secret_items WHERE bundle_id = ?1 AND secret_key = ?2",
-            params![bundle_id, secret_key],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(Into::into)
+    // 行内注释：复用 secret_repo 解密 AEAD 密文，避免将密文直接传给数据库或外部 API。
+    secret_repo::read_secret_item_plaintext(connection, bundle_id, secret_key)
 }
 
 /// 持久化数据源 secret。
@@ -653,6 +647,46 @@ mod tests {
             describe.fields.len(),
             1,
             "刷新对象目录后仍应保留 Account 字段元数据"
+        );
+    }
+
+    #[test]
+    fn get_source_returns_decrypted_mysql_password_and_access_token() {
+        let storage = Storage::open_test().unwrap();
+        let payload = crate::models::SourceUpsertPayload {
+            name: "Local MySQL".to_string(),
+            source_type: "mysql".to_string(),
+            config_json: serde_json::json!({
+                "host": "127.0.0.1",
+                "port": 3306,
+                "database": "app_db",
+                "username": "root",
+                "password": "plain-secret-password"
+            }),
+            instance_url: "mysql://127.0.0.1:3306/app_db".to_string(),
+            access_token: "plain-access-token".to_string(),
+            api_version: "mysql".to_string(),
+        };
+
+        storage
+            .write(|connection| super::upsert_source_with_id(connection, "mysql-1", payload))
+            .unwrap();
+
+        let runtime_source = storage
+            .read(|connection| super::get_source(connection, "mysql-1"))
+            .unwrap();
+
+        assert_eq!(
+            runtime_source
+                .config_json
+                .get("password")
+                .and_then(|value| value.as_str()),
+            Some("plain-secret-password"),
+            "db::get_source 必须返回解密后的 MySQL 明文密码"
+        );
+        assert_eq!(
+            runtime_source.access_token, "plain-access-token",
+            "db::get_source 必须返回解密后的 access_token 明文"
         );
     }
 }

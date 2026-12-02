@@ -18,7 +18,7 @@ type QueryObjectTreeProps = {
   // 点击不可查询对象回调。
   onNotQueryableObjectClick?: (item: SalesforceObject) => void;
   // 刷新指定 MySQL 对象的字段元数据与 DDL。
-  onRefreshMysqlObjectMetadata: (objectName: string) => Promise<{ describe: ObjectDescribe; ddl: ObjectDdl }>;
+  onRefreshMysqlObjectMetadata: (objectName: string, sourceId?: string) => Promise<{ describe: ObjectDescribe; ddl: ObjectDdl }>;
   // 对象列表展示模式：list/tree。
   objectListMode: "list" | "tree";
 };

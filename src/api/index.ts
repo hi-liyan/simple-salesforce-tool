@@ -134,8 +134,9 @@ export const api = {
     invokeApi<void>("open_object_edit_page", { sourceId, objectName }),
   openRecordPage: (sourceId: string, objectName: string, recordId: string) =>
     invokeApi<void>("open_record_page", { sourceId, objectName, recordId }),
-  describeObject: (sourceId: string, objectName: string) =>
-    invokeApi<ObjectDescribe>("describe_object", { sourceId, objectName }),
+  // 获取对象/表字段元数据，支持 forceRefresh 跳过本地缓存直连回源。
+  describeObject: (sourceId: string, objectName: string, forceRefresh = false) =>
+    invokeApi<ObjectDescribe>("describe_object", { sourceId, objectName, forceRefresh }),
   getObjectDdl: (sourceId: string, objectName: string) =>
     invokeApi<ObjectDdl>("get_object_ddl", { sourceId, objectName }),
   resolveFieldChildRelationshipName: (sourceId: string, objectName: string, fieldName: string) =>

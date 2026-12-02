@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::error::AppError;
 use crate::storage::secret_crypto;
@@ -105,11 +105,11 @@ pub fn delete_missing_secret_items(
 
 /// 读取 bundle 下的单条 secret 明文（自动解密 AEAD 密文并兼容历史明文）。
 pub fn read_secret_item_plaintext(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     bundle_id: &str,
     secret_key: &str,
 ) -> Result<Option<String>, AppError> {
-    let row = tx
+    let row = conn
         .query_row(
             "SELECT cipher_text, algorithm, nonce FROM secret_items WHERE bundle_id = ?1 AND secret_key = ?2",
             params![bundle_id, secret_key],
