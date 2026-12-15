@@ -8,5 +8,8 @@ pub mod plugin_package_service;
 pub mod plugin_service;
 pub mod query_service;
 pub mod secret_service;
+pub mod skill_fs;
+pub mod skill_service;
+pub mod skill_templates;
 pub mod source_service;
 pub mod sql_guard;

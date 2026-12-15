@@ -46,6 +46,11 @@ const MIGRATIONS: &[Migration] = &[
         id: "2026-11-27-v6-saved-sql",
         up: migrate_v6_saved_sql,
     },
+    Migration {
+        version: 7,
+        id: "2026-12-15-v7-local-skills",
+        up: migrate_v7_local_skills,
+    },
 ];
 
 /// 执行版本化增量迁移：基于 `PRAGMA user_version` 在事务内幂等推进。
@@ -310,6 +315,12 @@ fn migrate_v6_saved_sql(tx: &Transaction<'_>) -> Result<(), AppError> {
     Ok(())
 }
 
+/// V7 迁移：新增本地 Skill 中央库表 `skills` 与多端部署表 `skill_deployments`（支持 Codex / Gemini）。
+fn migrate_v7_local_skills(tx: &Transaction<'_>) -> Result<(), AppError> {
+    tx.execute_batch(crate::storage::skill_repo::CREATE_SKILLS_TABLES_SQL)?;
+    Ok(())
+}
+
 /// 判断是否已存在无 `user_version` 的旧版 v2 `schema_meta`。
 fn has_existing_v2_schema_meta(connection: &Connection) -> Result<bool, AppError> {
     let has_table: Option<String> = connection
@@ -428,7 +439,7 @@ mod tests {
         let user_version: i64 = storage
             .read(|conn| Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?))
             .unwrap();
-        assert_eq!(user_version, 6, "迁移完成后应推进到最新版本 6");
+        assert_eq!(user_version, 7, "迁移完成后应推进到最新版本 7");
 
         // 验证 V2 新建表与索引已就位，且未产生 stale backup。
         let has_stale_backup = fs::read_dir(&root)

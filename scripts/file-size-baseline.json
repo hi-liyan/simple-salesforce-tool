@@ -23,7 +23,7 @@
     "src-tauri/src/sf_cli.rs": 1037,
     "src-tauri/src/storage/ai_repo.rs": 572,
     "src-tauri/src/storage/metadata_repo.rs": 447,
-    "src-tauri/src/storage/migrations.rs": 446,
+    "src-tauri/src/storage/migrations.rs": 457,
     "src-tauri/src/storage/workspace_repo.rs": 411,
     "src-tauri/src/terminal.rs": 591,
     "src/api/index.ts": 410,
