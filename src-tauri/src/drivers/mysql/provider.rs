@@ -241,33 +241,37 @@ impl MySqlProvider {
     }
 
     /// 获取或复用 MySQL 连接池（仅对已持久化且拥有 source_id 的数据源启用缓存）。
+    /// 当数据源开启只读保护模式时，在物理连接建立阶段下发 `SET SESSION TRANSACTION READ ONLY;` 作为引擎级兜底。
     pub(crate) async fn acquire_pool(
         &self,
         source: &SalesforceSource,
         config: &MySqlSourceConfig,
     ) -> Result<MySqlPool, AppError> {
+        let read_only = crate::services::sql_guard::resolve_source_read_only(source);
         let source_id = source.id.trim();
         if !source_id.is_empty() {
             if let Some(manager) = &self.connection_manager {
-                let config_hash =
-                    ConnectionManager::compute_config_hash(&config.to_connection_url());
+                // 行内注释：将 read_only 纳入配置指纹，确保切换只读锁后必定重建连接池，不复用旧读写连接。
+                let fingerprint = format!("{}|ro={read_only}", config.to_connection_url());
+                let config_hash = ConnectionManager::compute_config_hash(&fingerprint);
                 if let Some(cached) = manager.get_mysql_pool(source_id, config_hash).await {
                     return Ok(cached);
                 }
-                let pool = build_mysql_pool(config).await?;
+                let pool = build_mysql_pool(config, read_only).await?;
                 manager
                     .put_mysql_pool(source_id, config_hash, pool.clone())
                     .await;
                 return Ok(pool);
             }
         }
-        build_mysql_pool(config).await
+        build_mysql_pool(config, read_only).await
     }
 
     /// 测试数据源连接可用性。
     pub async fn test_connection(&self, source: &SalesforceSource) -> Result<(), AppError> {
         let config = MySqlSourceConfig::from_source(source)?;
-        let pool = build_mysql_pool(&config).await?;
+        let read_only = crate::services::sql_guard::resolve_source_read_only(source);
+        let pool = build_mysql_pool(&config, read_only).await?;
         sqlx::query("SELECT 1")
             .execute(&pool)
             .await
@@ -735,6 +739,8 @@ impl MySqlProvider {
                 records: vec![summary],
                 column_types: None,
                 result_meta: None,
+                executed_sql: Some(trimmed_query.to_string()),
+                rows_affected: Some(i64::try_from(rows_affected).unwrap_or(0)),
             });
         }
 
@@ -750,8 +756,10 @@ impl MySqlProvider {
         // 仅 SELECT / WITH 分页查询额外统计真实总数，避免 SHOW/EXPLAIN 等语句被子查询包装报错。
         let has_paginated_clause =
             supports_total_count_rewrite(trimmed_query) && has_top_level_limit_or_offset(trimmed_query);
+        let mut executed_sql_parts: Vec<String> = Vec::new();
         let total_size = if has_paginated_clause {
             let count_query = build_total_count_query(trimmed_query);
+            executed_sql_parts.push(count_query.clone());
             let total_count: i64 = sqlx::query_scalar(&count_query)
                 .fetch_one(&pool)
                 .await
@@ -760,6 +768,7 @@ impl MySqlProvider {
         } else {
             0
         };
+        executed_sql_parts.push(trimmed_query.to_string());
 
         let rows = sqlx::query(trimmed_query)
             .fetch_all(&pool)
@@ -797,6 +806,8 @@ impl MySqlProvider {
             records,
             column_types,
             result_meta: Some(result_meta),
+            executed_sql: Some(executed_sql_parts.join(";\n")),
+            rows_affected: Some(0),
         })
     }
 
@@ -1132,6 +1143,200 @@ impl MySqlProvider {
             .await
             .map_err(|error| AppError::Db(format!("提交 MySQL 事务失败: {error}")))?;
         Ok(())
+    }
+
+    /// 编译两阶段提交参数化 IR：同一份 `CompiledMutationStatement` 同时服务于预览、参数化执行与审计日志。
+    pub async fn compile_mutation_statements(
+        &self,
+        source: &SalesforceSource,
+        object_name: &str,
+        creates: Vec<HashMap<String, Value>>,
+        updates: Vec<RecordUpdatePayload>,
+        deletes: Vec<String>,
+    ) -> Result<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>, AppError>
+    {
+        use crate::services::mutation_plan_service::{
+            CompiledMutationStatement, CompiledSqlFragment,
+        };
+        let safe_table = ensure_safe_identifier(object_name, "表名")?;
+        let config = MySqlSourceConfig::from_source(source)?;
+        let pool = self.acquire_pool(source, &config).await?;
+        let primary_key = resolve_primary_key_column(&pool, &config, &safe_table).await?;
+        let mut stmts: Vec<CompiledMutationStatement> =
+            Vec::with_capacity(creates.len() + updates.len() + deletes.len());
+
+        // 编译 INSERT IR。
+        for (index, create_item) in creates.into_iter().enumerate() {
+            let normalized = normalize_create_values(create_item, &primary_key);
+            if normalized.is_empty() {
+                return Err(AppError::Biz("新增记录字段不能为空".to_string()));
+            }
+            let entries = collect_sorted_entries(normalized)?;
+            let mut fragments = Vec::new();
+            fragments.push(CompiledSqlFragment::Literal(format!(
+                "INSERT INTO `{safe_table}` ("
+            )));
+            for (i, (key, _)) in entries.iter().enumerate() {
+                if i > 0 {
+                    fragments.push(CompiledSqlFragment::Literal(", ".to_string()));
+                }
+                fragments.push(CompiledSqlFragment::Literal(format!("`{key}`")));
+            }
+            fragments.push(CompiledSqlFragment::Literal(") VALUES (".to_string()));
+            for (i, (_, value)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    fragments.push(CompiledSqlFragment::Literal(", ".to_string()));
+                }
+                if is_mysql_default_marker(&value) {
+                    fragments.push(CompiledSqlFragment::Literal("DEFAULT".to_string()));
+                } else {
+                    fragments.push(CompiledSqlFragment::Bind(value));
+                }
+            }
+            fragments.push(CompiledSqlFragment::Literal(")".to_string()));
+            let preview_sql = format!("{};", render_mysql_fragments_preview(&fragments));
+            stmts.push(CompiledMutationStatement {
+                op: "create".to_string(),
+                operation_index: index,
+                row_locator: String::new(),
+                fragments,
+                preview_sql,
+            });
+        }
+
+        // 编译 UPDATE IR。
+        for (index, update_item) in updates.into_iter().enumerate() {
+            let record_locator = update_item.record_id;
+            let values = normalize_update_values(update_item.values, &primary_key);
+            if values.is_empty() {
+                continue;
+            }
+            let entries = collect_sorted_entries(values)?;
+            let mut fragments = Vec::new();
+            fragments.push(CompiledSqlFragment::Literal(format!(
+                "UPDATE `{safe_table}` SET "
+            )));
+            for (i, (key, value)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    fragments.push(CompiledSqlFragment::Literal(", ".to_string()));
+                }
+                fragments.push(CompiledSqlFragment::Literal(format!("`{key}` = ")));
+                if is_mysql_default_marker(&value) {
+                    fragments.push(CompiledSqlFragment::Literal("DEFAULT".to_string()));
+                } else {
+                    fragments.push(CompiledSqlFragment::Bind(value));
+                }
+            }
+            fragments.push(CompiledSqlFragment::Literal(format!(
+                " WHERE `{primary_key}` = "
+            )));
+            fragments.push(CompiledSqlFragment::Bind(Value::String(
+                record_locator.clone(),
+            )));
+            let preview_sql = format!("{};", render_mysql_fragments_preview(&fragments));
+            stmts.push(CompiledMutationStatement {
+                op: "update".to_string(),
+                operation_index: index,
+                row_locator: record_locator,
+                fragments,
+                preview_sql,
+            });
+        }
+
+        // 编译 DELETE IR。
+        for (index, record_id) in deletes.into_iter().enumerate() {
+            let fragments = vec![
+                CompiledSqlFragment::Literal(format!(
+                    "DELETE FROM `{safe_table}` WHERE `{primary_key}` = "
+                )),
+                CompiledSqlFragment::Bind(Value::String(record_id.clone())),
+            ];
+            let preview_sql = format!("{};", render_mysql_fragments_preview(&fragments));
+            stmts.push(CompiledMutationStatement {
+                op: "delete".to_string(),
+                operation_index: index,
+                row_locator: record_id,
+                fragments,
+                preview_sql,
+            });
+        }
+
+        Ok(stmts)
+    }
+
+    /// 在单事务中直接执行已缓存的不可变参数化 IR（零重编译，彻底消除预览/执行/审计偏差）。
+    pub async fn execute_compiled_statements(
+        &self,
+        source: &SalesforceSource,
+        statements: &[crate::services::mutation_plan_service::CompiledMutationStatement],
+    ) -> Result<MutationExecutionResult, AppError> {
+        use crate::services::mutation_plan_service::CompiledSqlFragment;
+        let config = MySqlSourceConfig::from_source(source)?;
+        let pool = self.acquire_pool(source, &config).await?;
+        let mut transaction = pool
+            .begin()
+            .await
+            .map_err(|error| AppError::Db(format!("开启 MySQL 事务失败: {error}")))?;
+        let mut create_count = 0usize;
+        let mut update_count = 0usize;
+        let mut delete_count = 0usize;
+        let mut execution_items: Vec<MutationExecutionItem> = Vec::with_capacity(statements.len());
+
+        for stmt in statements {
+            let mut builder = QueryBuilder::<MySql>::new("");
+            for fragment in &stmt.fragments {
+                match fragment {
+                    CompiledSqlFragment::Literal(text) => {
+                        builder.push(text);
+                    }
+                    CompiledSqlFragment::Bind(value) => {
+                        push_bind_json_value(&mut builder, value);
+                    }
+                }
+            }
+            let done = builder
+                .build()
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| {
+                    AppError::Biz(format!(
+                        "MySQL {} 失败：operation_index={}，原因：{error}",
+                        stmt.op, stmt.operation_index
+                    ))
+                })?;
+            let rows_affected = if stmt.op == "update" || stmt.op == "delete" {
+                ensure_rows_affected_or_fail(&stmt.op, &stmt.row_locator, done.rows_affected())?
+            } else {
+                done.rows_affected()
+            };
+            match stmt.op.as_str() {
+                "create" => create_count += 1,
+                "update" => update_count += 1,
+                "delete" => delete_count += 1,
+                _ => {}
+            }
+            execution_items.push(MutationExecutionItem {
+                op: stmt.op.clone(),
+                operation_index: stmt.operation_index,
+                row_locator: stmt.row_locator.clone(),
+                rows_affected,
+                success: true,
+                preview_sql: stmt.preview_sql.clone(),
+                error: String::new(),
+            });
+        }
+
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::Db(format!("提交 MySQL 事务失败: {error}")))?;
+
+        Ok(MutationExecutionResult {
+            create_count,
+            update_count,
+            delete_count,
+            items: execution_items,
+        })
     }
 
     /// 批量保存记录（新增+更新+删除），全部成功后提交事务。
@@ -1485,16 +1690,30 @@ async fn resolve_table_and_primary_key(
 ) -> Result<(String, String), AppError> {
     let safe_table = ensure_safe_identifier(object_name, "表名")?;
     let config = MySqlSourceConfig::from_source(source)?;
-    let pool = build_mysql_pool(&config).await?;
+    let pool = build_mysql_pool(&config, true).await?;
     let primary_key = resolve_primary_key_column(&pool, &config, &safe_table).await?;
     Ok((safe_table, primary_key))
 }
 
-/// 建立 MySQL 连接池。
-async fn build_mysql_pool(config: &MySqlSourceConfig) -> Result<MySqlPool, AppError> {
-    MySqlPoolOptions::new()
+/// 建立 MySQL 连接池；当 `read_only` 为 true 时在物理连接初始化阶段下发会话级只读约束。
+async fn build_mysql_pool(config: &MySqlSourceConfig, read_only: bool) -> Result<MySqlPool, AppError> {
+    let options = MySqlPoolOptions::new()
         .max_connections(5)
-        .acquire_timeout(Duration::from_secs(8))
+        .acquire_timeout(Duration::from_secs(8));
+    let options = if read_only {
+        options.after_connect(|conn, _meta| {
+            Box::pin(async move {
+                // 行内注释：引擎级纵深防御，确保即使未知语法绕过词法网关，MySQL 也会拒绝写入。
+                sqlx::query("SET SESSION TRANSACTION READ ONLY")
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
+    } else {
+        options
+    };
+    options
         .connect(&config.to_connection_url())
         .await
         .map_err(|error| AppError::Db(format!("连接 MySQL 失败: {error}")))
@@ -1738,6 +1957,21 @@ fn is_mysql_default_marker(value: &Value) -> bool {
     )
 }
 
+/// 将参数化 IR 片段渲染为人类可读的预览/审计 SQL 字符串。
+fn render_mysql_fragments_preview(
+    fragments: &[crate::services::mutation_plan_service::CompiledSqlFragment],
+) -> String {
+    use crate::services::mutation_plan_service::CompiledSqlFragment;
+    let mut out = String::new();
+    for fragment in fragments {
+        match fragment {
+            CompiledSqlFragment::Literal(text) => out.push_str(text),
+            CompiledSqlFragment::Bind(value) => out.push_str(&format_mysql_value_literal(value)),
+        }
+    }
+    out
+}
+
 /// 渲染 MySQL 可读值文本，便于系统日志白盒追踪。
 fn format_mysql_value_literal(value: &Value) -> String {
     if is_mysql_default_marker(value) {
@@ -1856,7 +2090,11 @@ where
         if index > 0 {
             builder.push(", ");
         }
-        push_bind_json_value(&mut builder, value);
+        if is_mysql_default_marker(value) {
+            builder.push("DEFAULT");
+        } else {
+            push_bind_json_value(&mut builder, value);
+        }
     }
     builder.push(")");
 
@@ -2712,6 +2950,8 @@ fn empty_affected_result(rows_affected: u64) -> QueryResult {
         records: vec![summary],
         column_types: None,
         result_meta: None,
+        executed_sql: None,
+        rows_affected: Some(i64::try_from(rows_affected).unwrap_or(0)),
     }
 }
 
@@ -2781,6 +3021,8 @@ where
             records: vec![summary],
             column_types: None,
             result_meta: None,
+            executed_sql: Some(trimmed_query.to_string()),
+            rows_affected: Some(i64::try_from(rows_affected).unwrap_or(0)),
         });
     }
 
@@ -2795,8 +3037,10 @@ where
     let inferred_column_types = build_column_type_map_from_describe(describe);
     let has_paginated_clause =
         supports_total_count_rewrite(trimmed_query) && has_top_level_limit_or_offset(trimmed_query);
+    let mut executed_sql_parts: Vec<String> = Vec::new();
     let total_size = if has_paginated_clause {
         let count_query = build_total_count_query(trimmed_query);
+        executed_sql_parts.push(count_query.clone());
         let total_count: i64 = sqlx::query_scalar(&count_query)
             .fetch_one(pool)
             .await
@@ -2805,6 +3049,7 @@ where
     } else {
         0
     };
+    executed_sql_parts.push(trimmed_query.to_string());
 
     let rows = sqlx::query(trimmed_query)
         .fetch_all(executor)
@@ -2841,6 +3086,8 @@ where
         records,
         column_types,
         result_meta: Some(result_meta),
+        executed_sql: Some(executed_sql_parts.join(";\n")),
+        rows_affected: Some(0),
     })
 }
 

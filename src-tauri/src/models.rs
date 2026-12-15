@@ -422,6 +422,12 @@ pub struct QueryResult {
     /// 结果集可编辑性与来源表元信息（可选）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_meta: Option<QueryResultEditMeta>,
+    /// 驱动实际下发给数据源执行的 SQL 摘要（含 COUNT 改写等；可选）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executed_sql: Option<String>,
+    /// 驱动返回的真实受影响行数（非结果集 DML/DDL 适用；可选）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows_affected: Option<i64>,
 }
 
 /// 查询结果集可编辑性元信息：由驱动层在查询执行时精准判定，供前端控制台结果编辑与 Diff 对齐使用。

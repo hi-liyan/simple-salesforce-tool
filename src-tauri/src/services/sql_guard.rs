@@ -53,6 +53,202 @@ pub struct SqlGuardContext {
     pub confirmed: bool,
 }
 
+/// 不可伪造的执行授权凭证：字段私有，仅能由 `sql_guard` 在校验通过后签发。
+/// 用于在编译期强制所有写操作与控制台 SQL 执行必须先经过统一安全网关。
+#[derive(Debug, Clone)]
+pub struct ExecutionPermit {
+    /// 获准执行的数据源 ID。
+    source_id: String,
+    /// 获准执行的语句/操作类型。
+    statement_type: String,
+    /// 安全评估风险等级。
+    risk_level: SqlRiskLevel,
+    /// 是否已显式完成高危二次确认。
+    confirmed: bool,
+}
+
+impl ExecutionPermit {
+    /// 返回获准执行的数据源 ID。
+    pub fn source_id(&self) -> &str {
+        &self.source_id
+    }
+
+    /// 返回获准执行的语句/操作类型。
+    pub fn statement_type(&self) -> &str {
+        &self.statement_type
+    }
+
+    /// 返回安全评估风险等级。
+    pub fn risk_level(&self) -> &SqlRiskLevel {
+        &self.risk_level
+    }
+
+    /// 返回是否已完成高危二次确认。
+    pub fn is_confirmed(&self) -> bool {
+        self.confirmed
+    }
+}
+
+/// 统一结构化变更安全评估（供 DataGrid 两阶段提交与直提交路径共享）。
+pub fn evaluate_mutation_safety(
+    object_name: &str,
+    create_count: usize,
+    update_count: usize,
+    delete_count: usize,
+    ctx: &SqlGuardContext,
+) -> SqlGuardDecision {
+    let statement_type = if delete_count > 0 && create_count == 0 && update_count == 0 {
+        "DELETE".to_string()
+    } else if create_count > 0 && update_count == 0 && delete_count == 0 {
+        "INSERT".to_string()
+    } else if update_count > 0 && create_count == 0 && delete_count == 0 {
+        "UPDATE".to_string()
+    } else {
+        "BATCH_MUTATION".to_string()
+    };
+
+    if ctx.read_only {
+        return SqlGuardDecision::Deny {
+            statement_type,
+            reason: "当前数据源已锁定为只读保护模式，禁止执行任何新增、更新、删除或 DDL 操作。"
+                .to_string(),
+        };
+    }
+
+    if ctx.environment.trim().eq_ignore_ascii_case("prod") && !ctx.confirmed {
+        return SqlGuardDecision::RequireConfirmation {
+            statement_type,
+            risk_level: SqlRiskLevel::High,
+            reason: format!(
+                "当前处于生产环境（prod），即将对 `{object_name}` 执行变更（新增 {create_count} / 更新 {update_count} / 删除 {delete_count}），需要显式二次确认。"
+            ),
+        };
+    }
+
+    let risk_level = if ctx.environment.trim().eq_ignore_ascii_case("prod") || delete_count > 0 {
+        SqlRiskLevel::High
+    } else {
+        SqlRiskLevel::Medium
+    };
+    SqlGuardDecision::Allow {
+        statement_type,
+        risk_level,
+    }
+}
+
+/// 统一授权结构化数据变更：通过时签发 `ExecutionPermit`，拦截时落审计并返回错误。
+pub fn authorize_mutation_execution(
+    storage: &Storage,
+    source: &SalesforceSource,
+    operation_source: &str,
+    object_name: &str,
+    create_count: usize,
+    update_count: usize,
+    delete_count: usize,
+    summary_sql: &str,
+    confirmed: bool,
+) -> Result<Result<ExecutionPermit, SqlGuardDecision>, AppError> {
+    let environment = resolve_source_environment(source);
+    let read_only = resolve_source_read_only(source);
+    let decision = evaluate_mutation_safety(
+        object_name,
+        create_count,
+        update_count,
+        delete_count,
+        &SqlGuardContext {
+            environment: environment.clone(),
+            read_only,
+            confirmed,
+        },
+    );
+    finalize_authorization(
+        storage,
+        source,
+        operation_source,
+        summary_sql,
+        environment,
+        confirmed,
+        decision,
+    )
+}
+
+/// 统一授权原始 SQL/SOQL 执行：通过时签发 `ExecutionPermit`，拦截时落审计并返回错误。
+pub fn authorize_sql_execution(
+    storage: &Storage,
+    source: &SalesforceSource,
+    operation_source: &str,
+    raw_sql: &str,
+    sql_to_check: &str,
+    confirmed: bool,
+) -> Result<Result<ExecutionPermit, SqlGuardDecision>, AppError> {
+    let environment = resolve_source_environment(source);
+    let read_only = resolve_source_read_only(source);
+    let decision = evaluate_sql_safety(
+        sql_to_check,
+        &SqlGuardContext {
+            environment: environment.clone(),
+            read_only,
+            confirmed,
+        },
+    );
+    finalize_authorization(
+        storage,
+        source,
+        operation_source,
+        raw_sql,
+        environment,
+        confirmed,
+        decision,
+    )
+}
+
+/// 统一处理网关判定结果：Deny 强制写入审计并返回 Err；RequireConfirmation 原样透传；Allow 签发 Permit。
+fn finalize_authorization(
+    storage: &Storage,
+    source: &SalesforceSource,
+    operation_source: &str,
+    audit_raw_sql: &str,
+    environment: String,
+    confirmed: bool,
+    decision: SqlGuardDecision,
+) -> Result<Result<ExecutionPermit, SqlGuardDecision>, AppError> {
+    match decision {
+        SqlGuardDecision::Deny {
+            statement_type,
+            reason,
+        } => {
+            // 行内注释：安全拦截必须可靠写入 sql_execution_audit，禁止静默吞错。
+            AuditService::new(storage).record_sql_execution(&SqlExecutionAuditRecord {
+                source_id: source.id.clone(),
+                source_name: source.name.clone(),
+                environment,
+                operation_source: operation_source.to_string(),
+                raw_sql: audit_raw_sql.to_string(),
+                executed_sql: String::new(),
+                statement_type,
+                risk_level: "blocked".to_string(),
+                plan_hash: String::new(),
+                rows_affected: 0,
+                rows_returned: 0,
+                duration_ms: 0,
+                success: false,
+                error_message: reason.clone(),
+            })?;
+            Err(AppError::Biz(reason))
+        }
+        confirm @ SqlGuardDecision::RequireConfirmation { .. } => Ok(Err(confirm)),
+        SqlGuardDecision::Allow {
+            statement_type,
+            risk_level,
+        } => Ok(Ok(ExecutionPermit {
+            source_id: source.id.clone(),
+            statement_type,
+            risk_level,
+            confirmed,
+        })),
+    }
+}
+
 /// 从数据源配置解析是否开启了只读保护模式（兼容布尔与字符串形态）。
 pub fn resolve_source_read_only(source: &SalesforceSource) -> bool {
     match source.config_json.get("readOnly") {
@@ -183,6 +379,12 @@ fn evaluate_single_statement(tokens: &[String], ctx: &SqlGuardContext) -> SqlGua
             reason: "SQL 语句不能为空".to_string(),
         };
     };
+    if tokens.iter().any(|tok| tok == "__MYSQL_CONDITIONAL_COMMENT__") {
+        return SqlGuardDecision::Deny {
+            statement_type: "CONDITIONAL_COMMENT".to_string(),
+            reason: "检测到 MySQL 可执行条件注释语法 `/*! ... */`，安全网关已拒绝执行。".to_string(),
+        };
+    }
     let statement_type = first.clone();
     let is_read_only = is_strictly_read_only_tokens(tokens);
 
@@ -348,8 +550,17 @@ fn split_statements_lexer_aware(input: &str) -> Vec<Vec<String>> {
             }
             continue;
         }
-        // 多行注释 `/* ... */`。
+        // 多行注释 `/* ... */`：MySQL 条件注释 `/*! ... */` 会被服务端实际执行，按高危语法插入哨兵 token 触发拦截。
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            if i + 2 < len && bytes[i + 2] == b'!' {
+                current.push("__MYSQL_CONDITIONAL_COMMENT__".to_string());
+                i += 3;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = if i + 1 < len { i + 2 } else { len };
+                continue;
+            }
             i += 2;
             while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -514,5 +725,85 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn mutation_guard_requires_confirmation_in_prod_unless_confirmed() {
+        let needs_confirm = super::evaluate_mutation_safety(
+            "orders",
+            1,
+            0,
+            0,
+            &SqlGuardContext {
+                environment: "prod".into(),
+                read_only: false,
+                confirmed: false,
+            },
+        );
+        assert!(matches!(
+            needs_confirm,
+            SqlGuardDecision::RequireConfirmation {
+                risk_level: SqlRiskLevel::High,
+                ..
+            }
+        ));
+
+        let allowed = super::evaluate_mutation_safety(
+            "orders",
+            1,
+            0,
+            0,
+            &SqlGuardContext {
+                environment: "prod".into(),
+                read_only: false,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(
+            allowed,
+            SqlGuardDecision::Allow {
+                risk_level: SqlRiskLevel::High,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn mutation_guard_denies_readonly_even_when_confirmed() {
+        let denied = super::evaluate_mutation_safety(
+            "orders",
+            0,
+            1,
+            0,
+            &SqlGuardContext {
+                environment: "prod".into(),
+                read_only: true,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(denied, SqlGuardDecision::Deny { .. }));
+    }
+
+    #[test]
+    fn denies_mysql_conditional_comment_execution() {
+        let decision = evaluate_sql_safety(
+            "/*!50000 DELETE FROM users */",
+            &SqlGuardContext {
+                environment: "dev".into(),
+                read_only: false,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(decision, SqlGuardDecision::Deny { .. }));
+
+        let inline = evaluate_sql_safety(
+            "SELECT 1 /*!50000 INTO OUTFILE '/tmp/pwn.csv' */",
+            &SqlGuardContext {
+                environment: "prod".into(),
+                read_only: true,
+                confirmed: false,
+            },
+        );
+        assert!(matches!(inline, SqlGuardDecision::Deny { .. }));
     }
 }

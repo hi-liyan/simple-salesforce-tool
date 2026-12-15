@@ -164,6 +164,7 @@ impl DataSourceDriver for SalesforceDriver {
     fn create_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<String, AppError>> {
@@ -177,6 +178,7 @@ impl DataSourceDriver for SalesforceDriver {
     fn save_records<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         creates: Vec<HashMap<String, Value>>,
         updates: Vec<RecordUpdatePayload>,
@@ -191,6 +193,7 @@ impl DataSourceDriver for SalesforceDriver {
     fn update_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
         values: HashMap<String, Value>,
@@ -205,6 +208,7 @@ impl DataSourceDriver for SalesforceDriver {
     fn delete_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
     ) -> BoxFuture<'a, Result<(), AppError>> {

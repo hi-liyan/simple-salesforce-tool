@@ -234,11 +234,12 @@ pub trait DataSourceDriver: Send + Sync {
         describe: Option<&'a ObjectDescribe>,
     ) -> BoxFuture<'a, Result<QueryResult, AppError>>;
 
-    /// 在指定控制台会话上下文中执行语句（支持事务会话绑定，默认委托给 `query_records`）。
+    /// 在指定控制台会话上下文中执行语句（支持事务会话绑定，默认委托给 `query_records`；必须携带 `ExecutionPermit`）。
     fn execute_console_query<'a>(
         &'a self,
         source: &'a SalesforceSource,
         _session_id: &'a str,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         query_text: &'a str,
         describe: Option<&'a ObjectDescribe>,
     ) -> BoxFuture<'a, Result<QueryResult, AppError>> {
@@ -327,27 +328,60 @@ pub trait DataSourceDriver: Send + Sync {
         })
     }
 
-    /// 新增单条记录。
+    /// 新增单条记录（必须携带安全网关签发的 `ExecutionPermit`）。
     fn create_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<String, AppError>>;
 
-    /// 批量保存记录（新增 + 更新）。
+    /// 批量保存记录（新增 + 更新；必须携带安全网关签发的 `ExecutionPermit`）。
     fn save_records<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         creates: Vec<HashMap<String, Value>>,
         updates: Vec<RecordUpdatePayload>,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 批量保存记录（新增 + 更新 + 删除），默认返回不支持。
+    /// 预编译两阶段变更参数化 IR（默认返回 `None`，支持 IR 的关系型驱动应覆写）。
+    fn compile_mutation_statements<'a>(
+        &'a self,
+        _source: &'a SalesforceSource,
+        _object_name: &'a str,
+        _creates: Vec<HashMap<String, Value>>,
+        _updates: Vec<RecordUpdatePayload>,
+        _deletes: Vec<String>,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>, AppError>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// 在单事务中直接执行已缓存的不可变参数化 IR（必须携带 `ExecutionPermit`）。
+    fn execute_compiled_statements<'a>(
+        &'a self,
+        _source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
+        _statements: &'a [crate::services::mutation_plan_service::CompiledMutationStatement],
+    ) -> BoxFuture<'a, Result<MutationExecutionResult, AppError>> {
+        let kind = self.kind();
+        Box::pin(async move {
+            Err(AppError::Biz(format!(
+                "数据源类型 {kind} 暂不支持直接执行预编译参数化 IR"
+            )))
+        })
+    }
+
+    /// 批量保存记录（新增 + 更新 + 删除），默认返回不支持（必须携带安全网关签发的 `ExecutionPermit`）。
     fn save_records_with_deletes<'a>(
         &'a self,
         _source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         _object_name: &'a str,
         _creates: Vec<HashMap<String, Value>>,
         _updates: Vec<RecordUpdatePayload>,
@@ -361,19 +395,21 @@ pub trait DataSourceDriver: Send + Sync {
         })
     }
 
-    /// 更新单条记录。
+    /// 更新单条记录（必须携带安全网关签发的 `ExecutionPermit`）。
     fn update_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<(), AppError>>;
 
-    /// 删除单条记录。
+    /// 删除单条记录（必须携带安全网关签发的 `ExecutionPermit`）。
     fn delete_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
     ) -> BoxFuture<'a, Result<(), AppError>>;

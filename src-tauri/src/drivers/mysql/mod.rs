@@ -220,6 +220,7 @@ impl DataSourceDriver for MySqlDriver {
         &'a self,
         source: &'a SalesforceSource,
         session_id: &'a str,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         query_text: &'a str,
         describe: Option<&'a ObjectDescribe>,
     ) -> BoxFuture<'a, Result<QueryResult, AppError>> {
@@ -286,6 +287,7 @@ impl DataSourceDriver for MySqlDriver {
     fn create_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<String, AppError>> {
@@ -299,6 +301,7 @@ impl DataSourceDriver for MySqlDriver {
     fn save_records<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         creates: Vec<HashMap<String, Value>>,
         updates: Vec<RecordUpdatePayload>,
@@ -310,9 +313,43 @@ impl DataSourceDriver for MySqlDriver {
         })
     }
 
+    fn compile_mutation_statements<'a>(
+        &'a self,
+        source: &'a SalesforceSource,
+        object_name: &'a str,
+        creates: Vec<HashMap<String, Value>>,
+        updates: Vec<RecordUpdatePayload>,
+        deletes: Vec<String>,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>, AppError>,
+    > {
+        Box::pin(async move {
+            let compiled = self
+                .inner
+                .compile_mutation_statements(source, object_name, creates, updates, deletes)
+                .await?;
+            Ok(Some(compiled))
+        })
+    }
+
+    fn execute_compiled_statements<'a>(
+        &'a self,
+        source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
+        statements: &'a [crate::services::mutation_plan_service::CompiledMutationStatement],
+    ) -> BoxFuture<'a, Result<MutationExecutionResult, AppError>> {
+        Box::pin(async move {
+            self.inner
+                .execute_compiled_statements(source, statements)
+                .await
+        })
+    }
+
     fn save_records_with_deletes<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         creates: Vec<HashMap<String, Value>>,
         updates: Vec<RecordUpdatePayload>,
@@ -328,6 +365,7 @@ impl DataSourceDriver for MySqlDriver {
     fn update_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
         values: HashMap<String, Value>,
@@ -342,6 +380,7 @@ impl DataSourceDriver for MySqlDriver {
     fn delete_record<'a>(
         &'a self,
         source: &'a SalesforceSource,
+        _permit: &'a crate::services::sql_guard::ExecutionPermit,
         object_name: &'a str,
         record_id: &'a str,
     ) -> BoxFuture<'a, Result<(), AppError>> {

@@ -232,6 +232,8 @@ impl SalesforceClient {
             records: body.records,
             column_types: None,
             result_meta: None,
+            executed_sql: Some(soql.to_string()),
+            rows_affected: Some(0),
         })
     }
 
