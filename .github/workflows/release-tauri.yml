@@ -6,14 +6,15 @@ on:
     tags:
       - "v*"
 
-# 发布 Release 需要写入仓库 contents 权限
-permissions:
-  contents: write
+# 按任务授予权限，构建任务不能修改 Release 或删除附件。
+permissions: {}
 
 jobs:
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -76,11 +77,17 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_glob }}
           if-no-files-found: error
+          # 清理任务未执行时，使用 GitHub 支持的最短保留期兜底。
+          retention-days: 1
+          # 同一次运行重新构建时，允许替换未清理的同名附件。
+          overwrite: true
 
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     needs: build
+    permissions:
+      contents: write
 
     steps:
       # 下载所有平台安装包
@@ -88,6 +95,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          pattern: tauri-*-installers
           merge-multiple: true
 
       # 创建或更新与当前标签同名的 Release，并上传安装包
@@ -97,9 +105,47 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Simple Salesforce Tool ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-artifacts/**/*.msi
             release-artifacts/**/*.exe
             release-artifacts/**/*.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup:
+    name: Delete intermediate Actions artifacts
+    # 等待全部平台和发布任务结束，即使构建失败、发布被跳过也清理已上传的附件。
+    needs: [build, release]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+
+    steps:
+      - name: Delete only this run's installer artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 按当前运行 ID 列出附件，并按矩阵中的确切名称筛选；不触及其他运行或 Release。
+          endpoint="repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100"
+          artifact_ids="$(gh api --paginate "$endpoint" --jq '
+            .artifacts[]
+            | select(.name == "tauri-windows-installers" or .name == "tauri-macos-installers")
+            | .id
+          ')"
+
+          # 单个删除失败时仍尝试清理其余附件，最后向工作流报告失败。
+          exit_code=0
+          while IFS= read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            if gh api --method DELETE --silent "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"; then
+              echo "已删除中转附件：${artifact_id}"
+            else
+              echo "::error::无法删除中转附件 ${artifact_id}；附件将按保留策略过期。"
+              exit_code=1
+            fi
+          done <<< "$artifact_ids"
+          exit "$exit_code"

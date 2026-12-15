@@ -135,6 +135,12 @@ node plugins/pack-all.mjs
 
 > Rust 后端独立检查可在 `src-tauri/` 目录下执行 `cargo check` 或 `cargo test`。
 
+#### GitHub Actions 发布附件
+
+- 标签发布任务仅用 Actions Artifacts 在 Windows、macOS 构建与统一发布之间中转安装包。构建和发布结束后，清理任务只删除本次运行的两个中转附件；如清理被取消或失败，新附件会在 1 天后过期。正式 GitHub Release 和诊断日志保留不变。手动 Windows 发布直接上传到 Release，不生成中转附件。
+- 标签发布失败后请选择 **Re-run all jobs**，不要只重跑发布任务或失败的平台，否则已清理的中转附件不会重新生成。
+- 运行期间仍需足够空间上传中转附件。如果旧附件已占满配额，先到 **Actions → 对应历史运行 → Artifacts** 手动删除不再需要的附件，并等待用量更新。新保留期不会追溯到旧附件；推送标签时须指向包含新版工作流的提交，重跑旧标签不会加载新版。
+
 ---
 
 ## 项目架构概览
