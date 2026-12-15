@@ -236,7 +236,7 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
       {/* 顶部 Tab 栏与 VSCode 风格操作按钮区。 */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-base-300/80 bg-base-200/35 px-2">
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">
-          <div className="min-w-0 flex-1 overflow-x-auto">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <ReusableTabs
               tabs={orderedTabs.map((tab) => {
                 const meta = processMetaByTabId[tab.id] || null;

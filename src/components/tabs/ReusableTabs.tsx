@@ -1,4 +1,4 @@
-import { type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode, useEffect, useRef } from "react";
+import { type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   closestCenter,
   DndContext,
@@ -10,9 +10,39 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { TabOverflowMenu } from "./TabOverflowMenu";
 import { useTabBarState } from "./useTabBarState";
 import { ReusableTabItem, ReusableTabsProps, ReusableTabStatusTone } from "./types";
+
+// 每次点击左右翻页箭头时的横向滚动步长（像素）。
+const TAB_SCROLL_STEP_PX = 240;
+
+// 极细 Overlay 滚动指示条自动淡出延迟（毫秒）。
+const SCROLL_INDICATOR_HIDE_DELAY_MS = 700;
+
+// 标签栏横向滚动状态模型。
+type TabScrollState = {
+  // 内容是否超出可视宽度。
+  isOverflowing: boolean;
+  // 是否仍可向左滚动。
+  canScrollLeft: boolean;
+  // 是否仍可向右滚动。
+  canScrollRight: boolean;
+  // Overlay 滑块宽度占轨道百分比（0–100）。
+  thumbWidthPercent: number;
+  // Overlay 滑块左侧偏移占轨道百分比（0–100）。
+  thumbLeftPercent: number;
+};
+
+// 初始滚动状态：默认未溢出。
+const INITIAL_SCROLL_STATE: TabScrollState = {
+  isOverflowing: false,
+  canScrollLeft: false,
+  canScrollRight: false,
+  thumbWidthPercent: 100,
+  thumbLeftPercent: 0
+};
 
 type TabViewProps = {
   // 当前标签数据。
@@ -282,79 +312,267 @@ export function ReusableTabs({
   );
 
   const enableSort = Boolean(onReorderTabs);
+  // 可滚动 Tab 列表容器引用。
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  // 自动隐藏指示条的定时器引用。
+  const hideIndicatorTimerRef = useRef<number | null>(null);
+  // 当前横向滚动与溢出指示状态。
+  const [scrollState, setScrollState] = useState<TabScrollState>(INITIAL_SCROLL_STATE);
+  // 是否正处于滚动过程中（用于显示极细 Overlay 指示条）。
+  const [isScrolling, setIsScrolling] = useState(false);
+
+  // 重新计算滚动容器溢出状态与底部极细滑块百分比。
+  const updateScrollState = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const maxScroll = Math.max(0, scrollWidth - clientWidth);
+    const isOverflowing = maxScroll > 1; // 行内注释：容忍 1px 亚像素舍入误差，避免误触发溢出按钮。
+    const rawThumbWidth = isOverflowing && scrollWidth > 0 ? (clientWidth / scrollWidth) * 100 : 100;
+    const thumbWidthPercent = isOverflowing ? Math.max(12, Math.min(100, rawThumbWidth)) : 100;
+    const maxThumbLeft = 100 - thumbWidthPercent;
+    const thumbLeftPercent = isOverflowing && maxScroll > 0 ? (scrollLeft / maxScroll) * maxThumbLeft : 0;
+
+    setScrollState({
+      isOverflowing,
+      canScrollLeft: scrollLeft > 1,
+      canScrollRight: scrollLeft < maxScroll - 1,
+      thumbWidthPercent,
+      thumbLeftPercent
+    });
+  }, []);
+
+  // 触发滚动中指示条显示，并在静止后自动淡出。
+  const markScrollingActivity = useCallback(() => {
+    setIsScrolling(true);
+    if (hideIndicatorTimerRef.current !== null) {
+      window.clearTimeout(hideIndicatorTimerRef.current);
+    }
+    hideIndicatorTimerRef.current = window.setTimeout(() => {
+      setIsScrolling(false);
+      hideIndicatorTimerRef.current = null;
+    }, SCROLL_INDICATOR_HIDE_DELAY_MS);
+  }, []);
+
+  // 点击左右翻页箭头时平滑滚动一个步长。
+  const handleScrollBy = useCallback((direction: -1 | 1) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * TAB_SCROLL_STEP_PX, behavior: "smooth" }); // 行内注释：按固定步长平滑翻页。
+    markScrollingActivity();
+  }, [markScrollingActivity]);
+
+  // 卸载时清理自动隐藏定时器。
+  useEffect(() => {
+    return () => {
+      if (hideIndicatorTimerRef.current !== null) {
+        window.clearTimeout(hideIndicatorTimerRef.current);
+      }
+    };
+  }, []);
+
+  // 监听容器尺寸与标签数量变化，保持溢出按钮、渐变与指示条精确同步。
+  useEffect(() => {
+    updateScrollState();
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      updateScrollState();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tabs.length, updateScrollState]);
+
+  // 鼠标纵向滚轮转换为横向滚动（仅在存在横向溢出时接管）。
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return; // 行内注释：未溢出时不拦截滚轮。
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return; // 行内注释：触控板横向手势交给浏览器原生处理。
+      event.preventDefault();
+      el.scrollLeft += event.deltaY;
+      markScrollingActivity();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [markScrollingActivity]);
+
+  // 激活标签变化时自动将该标签滚入可视区域。
+  useEffect(() => {
+    if (!activeTabId) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const escapedTabId = typeof window.CSS?.escape === "function" ? window.CSS.escape(activeTabId) : activeTabId.replace(/"/g, '\\"');
+    const targetNode = el.querySelector<HTMLElement>(`[data-tab-item-id="${escapedTabId}"]`);
+    if (!targetNode) return;
+    targetNode.scrollIntoView({ block: "nearest", inline: "nearest" }); // 行内注释：仅在离开可视区时做最小位移滚动。
+    updateScrollState();
+  }, [activeTabId, tabs.length, updateScrollState]);
+
+  // 动态构建边缘透明渐隐遮罩：兼容白色浮岛与嵌入式底色，无硬编码色差。
+  const fadeMaskImage =
+    scrollState.canScrollLeft && scrollState.canScrollRight
+      ? "linear-gradient(to right, transparent 0, black 20px, black calc(100% - 20px), transparent 100%)"
+      : scrollState.canScrollLeft
+        ? "linear-gradient(to right, transparent 0, black 20px, black 100%)"
+        : scrollState.canScrollRight
+          ? "linear-gradient(to right, black 0, black calc(100% - 20px), transparent 100%)"
+          : undefined;
+
+  const scrollMaskStyle: CSSProperties | undefined = fadeMaskImage
+    ? {
+        WebkitMaskImage: fadeMaskImage,
+        maskImage: fadeMaskImage
+      }
+    : undefined;
+
   const content = (
     <div
-      className={`flex items-center gap-1 overflow-x-auto ${
+      className={`group/tabbar relative flex items-center gap-0.5 ${
         embedded ? "bg-transparent px-0.5 py-0.5" : "border-b border-base-300/70 bg-base-100 px-1.5 py-1"
       }`}
     >
-      {tabs.length === 0 && emptyText ? <span className="px-2 py-1 text-[12px] text-neutral/70">{emptyText}</span> : null}
-      {tabs.map((tab) => {
-        const active = tab.id === activeTabId;
-        const renaming = renamingTabId === tab.id;
-        const commonProps: SortableTabProps = {
-          tab,
-          active,
-          isActiveDrag: activeDragTabId === tab.id,
-          renaming,
-          renamingDraft: renaming ? renamingDraft : tab.title,
-          onRenameDraftChange: setRenamingDraft,
-          onActivateTab,
-          onOpenContextMenu: openContextMenu,
-          onStartRename: startRename,
-          onCommitRename: commitRename,
-          onCancelRename: cancelRename,
-          onCloseTab: onCloseTab ? (tabId) => closeTabs([tabId]) : undefined,
-          renderTabSuffix
-        };
-
-        return (
-          <div key={tab.id}>
-            {enableSort ? <SortableTab {...commonProps} /> : <TabView {...commonProps} />}
-            {contextMenu?.tabId === tab.id && contextMenuTab ? (
-              <div
-                className="fixed z-[90] min-w-[148px] rounded border border-base-300 bg-base-100 p-1 shadow-xl"
-                style={{ left: contextMenu.x, top: contextMenu.y }}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <button
-                  className="btn btn-ghost btn-xs w-full justify-start"
-                  disabled={!contextMenuTab.renameable || !onRenameTab}
-                  onClick={() => startRename(tab.id)}
-                >
-                  重命名
-                </button>
-                <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!onCloseTab && !onCloseTabs} onClick={() => closeTabs([tab.id])}>
-                  关闭当前
-                </button>
-                <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasLeftTabs || !onCloseTabs} onClick={() => closeTabsByMode("left")}>
-                  关闭左侧
-                </button>
-                <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasRightTabs || !onCloseTabs} onClick={() => closeTabsByMode("right")}>
-                  关闭右侧
-                </button>
-                <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasOtherTabs || !onCloseTabs} onClick={() => closeTabsByMode("others")}>
-                  关闭其他
-                </button>
-                <button className="btn btn-ghost btn-xs w-full justify-start" disabled={tabs.length === 0 || !onCloseTabs} onClick={() => closeTabsByMode("all")}>
-                  全部关闭
-                </button>
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
-      {onCreateTab ? (
-        <button
-          type="button"
-          className="mx-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-neutral/70 transition-colors hover:bg-base-200/80 hover:text-neutral"
-          onClick={onCreateTab}
-          title={createButtonTitle || "新建标签"}
+      {/* 左侧可滚动标签区：未溢出时贴合内容让 + 紧跟末尾，溢出时自动收缩并固定右侧操作区。 */}
+      <div className="relative min-w-0">
+        <div
+          ref={scrollContainerRef}
+          onScroll={() => {
+            updateScrollState();
+            markScrollingActivity();
+          }}
+          style={scrollMaskStyle}
+          className="scrollbar-none flex items-center gap-1 overflow-x-auto overflow-y-hidden"
         >
-          <Plus size={14} />
-        </button>
-      ) : null}
-      {trailingContent}
+          {tabs.length === 0 && emptyText ? <span className="shrink-0 px-2 py-1 text-[12px] text-neutral/70">{emptyText}</span> : null}
+          {tabs.map((tab) => {
+            const active = tab.id === activeTabId;
+            const renaming = renamingTabId === tab.id;
+            const commonProps: SortableTabProps = {
+              tab,
+              active,
+              isActiveDrag: activeDragTabId === tab.id,
+              renaming,
+              renamingDraft: renaming ? renamingDraft : tab.title,
+              onRenameDraftChange: setRenamingDraft,
+              onActivateTab,
+              onOpenContextMenu: openContextMenu,
+              onStartRename: startRename,
+              onCommitRename: commitRename,
+              onCancelRename: cancelRename,
+              onCloseTab: onCloseTab ? (tabId) => closeTabs([tabId]) : undefined,
+              renderTabSuffix
+            };
+
+            return (
+              <div key={tab.id} data-tab-item-id={tab.id} className="shrink-0">
+                {enableSort ? <SortableTab {...commonProps} /> : <TabView {...commonProps} />}
+                {contextMenu?.tabId === tab.id && contextMenuTab ? (
+                  <div
+                    className="fixed z-[90] min-w-[148px] rounded border border-base-300 bg-base-100 p-1 shadow-xl"
+                    style={{ left: contextMenu.x, top: contextMenu.y }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      className="btn btn-ghost btn-xs w-full justify-start"
+                      disabled={!contextMenuTab.renameable || !onRenameTab}
+                      onClick={() => startRename(tab.id)}
+                    >
+                      重命名
+                    </button>
+                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!onCloseTab && !onCloseTabs} onClick={() => closeTabs([tab.id])}>
+                      关闭当前
+                    </button>
+                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasLeftTabs || !onCloseTabs} onClick={() => closeTabsByMode("left")}>
+                      关闭左侧
+                    </button>
+                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasRightTabs || !onCloseTabs} onClick={() => closeTabsByMode("right")}>
+                      关闭右侧
+                    </button>
+                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasOtherTabs || !onCloseTabs} onClick={() => closeTabsByMode("others")}>
+                      关闭其他
+                    </button>
+                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={tabs.length === 0 || !onCloseTabs} onClick={() => closeTabsByMode("all")}>
+                      全部关闭
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* VS Code 风格极细 Overlay 滚动指示条：零布局高度占用，仅在 hover 或滚动时显现。 */}
+        {scrollState.isOverflowing ? (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-x-0 bottom-[-2px] h-[3px] overflow-hidden rounded-full transition-opacity duration-200 ${
+              isScrolling ? "opacity-100" : "opacity-0 group-hover/tabbar:opacity-100"
+            }`}
+          >
+            {/* 指示条滑块。 */}
+            <div
+              className="h-full rounded-full bg-neutral/25"
+              style={{
+                width: `${scrollState.thumbWidthPercent}%`,
+                marginLeft: `${scrollState.thumbLeftPercent}%`
+              }}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* 右侧固定操作区：翻页箭头、新建按钮、全部标签下拉菜单不会随 Tab 滚出视野。 */}
+      <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+        {scrollState.isOverflowing ? (
+          <>
+            {/* 向左翻页按钮。 */}
+            <button
+              type="button"
+              disabled={!scrollState.canScrollLeft}
+              className="flex h-[24px] w-[22px] shrink-0 items-center justify-center rounded-md text-neutral/70 transition-colors hover:bg-base-200/80 hover:text-neutral disabled:opacity-30 disabled:hover:bg-transparent"
+              onClick={() => handleScrollBy(-1)}
+              title="向左滚动标签"
+              aria-label="向左滚动标签"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            {/* 向右翻页按钮。 */}
+            <button
+              type="button"
+              disabled={!scrollState.canScrollRight}
+              className="flex h-[24px] w-[22px] shrink-0 items-center justify-center rounded-md text-neutral/70 transition-colors hover:bg-base-200/80 hover:text-neutral disabled:opacity-30 disabled:hover:bg-transparent"
+              onClick={() => handleScrollBy(1)}
+              title="向右滚动标签"
+              aria-label="向右滚动标签"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </>
+        ) : null}
+
+        {onCreateTab ? (
+          <button
+            type="button"
+            className="mx-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-neutral/70 transition-colors hover:bg-base-200/80 hover:text-neutral"
+            onClick={onCreateTab}
+            title={createButtonTitle || "新建标签"}
+          >
+            <Plus size={14} />
+          </button>
+        ) : null}
+
+        {trailingContent}
+
+        {scrollState.isOverflowing ? (
+          <TabOverflowMenu
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onActivateTab={onActivateTab}
+            onCloseTab={onCloseTab ? (tabId) => closeTabs([tabId]) : undefined}
+          />
+        ) : null}
+      </div>
     </div>
   );
 

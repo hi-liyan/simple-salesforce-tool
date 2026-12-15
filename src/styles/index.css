@@ -65,3 +65,15 @@ button:disabled {
   border: none !important;
   background-color: #eaf4ff !important;
 }
+
+/* 隐藏原生滚动条：供横向 Tab 栏等使用自定义极细指示条或翻页按钮的容器复用。 */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
