@@ -1,6 +1,16 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Loader2, X } from "lucide-react";
+import { Check, Loader2, ShieldAlert, X } from "lucide-react";
 import type { MutationPreviewSqlItem } from "../../../../types";
+
+type MutationGuardDecisionView = {
+  // 判定结果：allow | deny | requireConfirmation。
+  decision: "allow" | "deny" | "requireConfirmation";
+  // 风险等级。
+  riskLevel?: "low" | "medium" | "high";
+  // 判定原因说明。
+  reason?: string;
+};
 
 type ConsoleMutationPreviewModalProps = {
   // 是否打开预览弹窗。
@@ -15,10 +25,12 @@ type ConsoleMutationPreviewModalProps = {
   items: MutationPreviewSqlItem[];
   // 变更统计摘要。
   summary: { creates: number; updates: number; deletes: number };
+  // 后端安全门禁判定（prod 环境需显式勾选二次确认）。
+  guardDecision?: MutationGuardDecisionView;
   // 关闭/取消弹窗回调。
   onClose: () => void;
-  // 确认提交执行回调。
-  onConfirm: () => void;
+  // 确认提交执行回调（返回是否已显式完成高危二次确认）。
+  onConfirm: (confirmed: boolean) => void;
 };
 
 // 控制台结果变更预览弹窗：严格执行两阶段提交（prepareMutationPlan -> 预览 -> commitMutationPlan）。
@@ -29,10 +41,30 @@ export function ConsoleMutationPreviewModal({
   error,
   items,
   summary,
+  guardDecision,
   onClose,
   onConfirm
 }: ConsoleMutationPreviewModalProps) {
+  // 生产环境高危二次确认勾选态。
+  const [prodConfirmed, setProdConfirmed] = useState(false);
+
   if (!open) return null;
+
+  const requiresProdConfirmation = guardDecision?.decision === "requireConfirmation";
+  const canConfirm = !loading && !error && items.length > 0 && (!requiresProdConfirmation || prodConfirmed);
+
+  // 关闭弹窗时同步清空勾选状态。
+  function handleClose() {
+    setProdConfirmed(false);
+    onClose();
+  }
+
+  // 点击确认执行后重置勾选状态并向父层传递确认标志（非高危预览传 false，避免 TOCTOU 绕过后端 prod 门禁）。
+  function handleConfirm() {
+    const confirmed = requiresProdConfirmation ? prodConfirmed : false;
+    setProdConfirmed(false);
+    onConfirm(confirmed);
+  }
 
   return createPortal(
     <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[1px]">
@@ -52,7 +84,7 @@ export function ConsoleMutationPreviewModal({
             type="button"
             className="btn btn-ghost btn-xs btn-circle"
             aria-label="关闭变更预览弹窗"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={loading}
           >
             <X size={14} />
@@ -78,6 +110,25 @@ export function ConsoleMutationPreviewModal({
             </span>
           )}
         </div>
+
+        {/* 生产环境高危二次确认提示。 */}
+        {requiresProdConfirmation && (
+          <div className="border-b border-error/30 bg-error/8 px-4 py-2.5 text-[12px] text-error">
+            <div className="flex items-start gap-2">
+              <ShieldAlert size={14} className="mt-0.5 shrink-0" />
+              <span>{guardDecision?.reason || "当前处于生产环境（prod），执行变更前必须显式二次确认。"}</span>
+            </div>
+            <label className="mt-2 flex cursor-pointer items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-error checkbox-xs"
+                checked={prodConfirmed}
+                onChange={(event) => setProdConfirmed(event.target.checked)}
+              />
+              <span>我已核对 SQL 内容并确认向生产环境提交本次变更</span>
+            </label>
+          </div>
+        )}
 
         {/* 预览 SQL 列表区域。 */}
         <div className="min-h-[160px] flex-1 space-y-2 overflow-y-auto p-4">
@@ -119,19 +170,19 @@ export function ConsoleMutationPreviewModal({
           <button
             type="button"
             className="btn btn-ghost btn-xs"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={loading}
           >
             取消
           </button>
           <button
             type="button"
-            className="btn btn-primary btn-xs"
-            onClick={onConfirm}
-            disabled={loading || Boolean(error) || items.length === 0}
+            className={`btn btn-xs ${requiresProdConfirmation ? "btn-error" : "btn-primary"}`}
+            onClick={handleConfirm}
+            disabled={!canConfirm}
           >
             {loading ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-            <span>确认执行 ({items.length})</span>
+            <span>{requiresProdConfirmation ? `确认执行生产变更 (${items.length})` : `确认执行 (${items.length})`}</span>
           </button>
         </div>
       </div>

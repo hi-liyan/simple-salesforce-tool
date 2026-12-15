@@ -147,6 +147,7 @@ export type QueryPanelActions = {
     mysqlPreviewItems?: MutationPreviewItem[];
     planId?: string;
     planHash?: string;
+    confirmed?: boolean;
   }) => void;
   // 撤销未提交修改。
   onDiscardPendingChanges: () => void;

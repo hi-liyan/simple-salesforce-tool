@@ -141,8 +141,6 @@ export const api = {
     invokeApi<ObjectDdl>("get_object_ddl", { sourceId, objectName }),
   resolveFieldChildRelationshipName: (sourceId: string, objectName: string, fieldName: string) =>
     invokeApi<string | null>("resolve_field_child_relationship_name", { sourceId, objectName, fieldName }),
-  queryRecords: (sourceId: string, soql: string, objectName?: string) =>
-    invokeApi<QueryResult>("query_records", { sourceId, soql, objectName }),
   readCellFullValue: (params: {
     sourceId: string;
     objectName: string;
@@ -152,14 +150,11 @@ export const api = {
   }) => invokeApi<string | null>("read_cell_full_value", params),
   getCurrentUserContext: (sourceId: string) =>
     invokeApi<CurrentUserContext>("get_current_user_context", { sourceId }),
-  createRecord: (payload: RecordMutationPayload) => invokeApi<string>("create_record", { payload }),
-  saveRecords: (payload: RecordSavePayload) => invokeApi<void>("save_records", { payload }),
-  // MySQL 提交前预览 SQL：只生成展示用 SQL，不执行数据库写入。
-  previewSaveRecordsWithDeletes: (payload: RecordSaveWithDeletePayload) =>
-    invokeApi<MutationPreviewSqlItem[]>("preview_save_records_with_deletes", { payload }),
+  saveRecords: (payload: RecordSavePayload, confirmed?: boolean) =>
+    invokeApi<void>("save_records", { payload, confirmed }),
   // MySQL 单事务提交新增/更新/删除。
-  saveRecordsWithDeletes: (payload: RecordSaveWithDeletePayload) =>
-    invokeApi<MutationExecutionResult>("save_records_with_deletes", { payload }),
+  saveRecordsWithDeletes: (payload: RecordSaveWithDeletePayload, confirmed?: boolean) =>
+    invokeApi<MutationExecutionResult>("save_records_with_deletes", { payload, confirmed }),
   updateRecord: (sourceId: string, objectName: string, recordId: string, values: Record<string, unknown>) =>
     invokeApi<void>("update_record", { sourceId, objectName, recordId, values }),
   deleteRecord: (sourceId: string, objectName: string, recordId: string) =>
@@ -226,14 +221,24 @@ export const api = {
   deleteLanFileReceiverFile: (fileId: string) => invokeApi<void>("delete_lan_file_receiver_file", { fileId }),
   // 清空全部已接收文件。
   clearLanFileReceiverFiles: () => invokeApi<void>("clear_lan_file_receiver_files"),
-  // 两阶段提交 Phase 1：编译并缓存变更计划。
+  // 两阶段提交 Phase 1：编译并缓存变更计划，同时返回统一安全门禁判定。
   prepareMutationPlan: (payload: RecordSaveWithDeletePayload) =>
-    invokeApi<{ planId: string; planHash: string; previewItems: MutationPreviewSqlItem[] }>("prepare_mutation_plan", {
+    invokeApi<{
+      planId: string;
+      planHash: string;
+      previewItems: MutationPreviewSqlItem[];
+      guardDecision?: {
+        decision: "allow" | "deny" | "requireConfirmation";
+        statementType?: string;
+        riskLevel?: "low" | "medium" | "high";
+        reason?: string;
+      };
+    }>("prepare_mutation_plan", {
       payload
     }),
-  // 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览计划。
-  commitMutationPlan: (planId: string, planHash: string) =>
-    invokeApi<MutationExecutionResult>("commit_mutation_plan", { planId, planHash }),
+  // 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览计划（prod 环境必须传入 confirmed=true）。
+  commitMutationPlan: (planId: string, planHash: string, confirmed?: boolean) =>
+    invokeApi<MutationExecutionResult>("commit_mutation_plan", { planId, planHash, confirmed }),
   // 受安全网关保护的查询执行入口（支持 queryId 取消慢查询与 sessionId 会话事务绑定，rawSql 保留原始模板用于审计）。
   executeGuardedQuery: (
     sourceId: string,

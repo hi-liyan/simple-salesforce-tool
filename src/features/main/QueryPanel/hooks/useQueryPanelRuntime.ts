@@ -333,7 +333,12 @@ export function useQueryPanelRuntime({
           sortClause,
           offset
         );
-        const rawResult = await api.queryRecords(resolvedSourceId, soql, freshTab.objectName);
+        // 统一走 v2 受安全网关保护的查询入口，确保所有表格查询经过 SqlGuard 并落 sql_execution_audit。
+        const guarded = await api.executeGuardedQuery(resolvedSourceId, soql, freshTab.objectName, false);
+        if (guarded.status === "confirmation_required" || !guarded.result) {
+          throw new Error(String(guarded.guardDecision?.reason || "当前语句需要高危二次确认，请在 SQL 控制台执行。"));
+        }
+        const rawResult = guarded.result;
         const normalizedResult = normalizeQueryResult(rawResult);
         const normalizedRecords = normalizeRecordsWithStableIds(normalizedResult.records, {
           sourceType: normalizedType,
@@ -631,7 +636,7 @@ export function useQueryPanelRuntime({
 
   // 执行新增/更新/删除提交。
   const applyPendingChanges = useCallback(
-    async (options?: { mysqlPreviewItems?: MutationPreviewItem[]; planId?: string; planHash?: string }) => {
+    async (options?: { mysqlPreviewItems?: MutationPreviewItem[]; planId?: string; planHash?: string; confirmed?: boolean }) => {
     const resolvedSourceId = activeTab?.sourceId || selectedSourceId;
     const resolvedSourceType = activeTab?.sourceType || selectedSourceType || "salesforce";
     if (!resolvedSourceId || !activeTab || !activeTab.describe) return;
@@ -764,7 +769,7 @@ export function useQueryPanelRuntime({
         // MySQL 下优先按两阶段 planId + planHash 原样执行已预览计划，保障所见即所执。
         const executionResult =
           options?.planId && options?.planHash
-            ? await api.commitMutationPlan(options.planId, options.planHash)
+            ? await api.commitMutationPlan(options.planId, options.planHash, options.confirmed)
             : await api.saveRecordsWithDeletes({
                 sourceId: resolvedSourceId,
                 objectName: activeTab.objectName,

@@ -124,6 +124,10 @@ export type QueryResult = {
   columnTypes?: Record<string, string>;
   // 结果集可编辑性与来源表元信息（可选）。
   resultMeta?: QueryResultEditMeta;
+  // 驱动实际下发给数据源的完整 SQL 摘要（含分页 COUNT 改写等；可选）。
+  executedSql?: string;
+  // 驱动返回的真实受影响行数（非结果集 DML/DDL 适用；可选）。
+  rowsAffected?: number;
 };
 
 // 对象 DDL 信息（关系型数据源专用）。

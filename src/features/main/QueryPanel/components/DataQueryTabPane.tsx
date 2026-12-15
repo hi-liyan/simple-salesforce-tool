@@ -169,6 +169,7 @@ type DataQueryTabPaneProps = {
     mysqlPreviewItems?: MutationPreviewItem[];
     planId?: string;
     planHash?: string;
+    confirmed?: boolean;
   }) => void;
   onDiscardPendingChanges: () => void;
   onToggleDrawer: (drawerView?: "salesforce" | "mysql-ddl" | "mysql-fields") => void;
@@ -229,6 +230,12 @@ type MysqlMutationPreviewState = {
   planId?: string;
   // 两阶段提交计划哈希。
   planHash?: string;
+  // 后端统一安全门禁判定（prod 环境下需显式二次确认）。
+  guardDecision?: {
+    decision: "allow" | "deny" | "requireConfirmation";
+    riskLevel?: "low" | "medium" | "high";
+    reason?: string;
+  };
   // 结构化预览项列表。
   items: MutationPreviewItem[];
 };
@@ -788,6 +795,8 @@ export function DataQueryTabPane({
   const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; objectName: string } | null>(null);
   // 编辑器对象字段缓存：支持 FROM 任意对象后做字段补全。
   const [soqlObjectFieldsMap, setSoqlObjectFieldsMap] = useState<Record<string, string[]>>({});
+  // MySQL 提交前预览弹窗：生产环境高危二次确认勾选态。
+  const [mysqlProdConfirmed, setMysqlProdConfirmed] = useState(false);
   // MySQL 提交前预览弹窗状态：统一承载摘要、预览项与加载/错误信息。
   const [mysqlMutationPreviewState, setMysqlMutationPreviewState] = useState<MysqlMutationPreviewState>({
     open: false,
@@ -1040,6 +1049,7 @@ export function DataQueryTabPane({
         loading: false,
         planId: prepared.planId,
         planHash: prepared.planHash,
+        guardDecision: prepared.guardDecision,
         items: mergeMysqlPreviewSqlItems(mutationPlan.previewItems, prepared.previewItems)
       }));
     } catch (error) {
@@ -1067,11 +1077,15 @@ export function DataQueryTabPane({
       loading: true,
       error: ""
     }));
+    const requiresProdConfirm = mysqlMutationPreviewState.guardDecision?.decision === "requireConfirmation";
     await onApplyPendingChanges({
       mysqlPreviewItems: mysqlMutationPreviewState.items,
       planId: mysqlMutationPreviewState.planId,
-      planHash: mysqlMutationPreviewState.planHash
+      planHash: mysqlMutationPreviewState.planHash,
+      // 行内注释：仅当用户显式勾选高危确认框时传 true，避免预览后环境切换为 prod 时绕过后端强校验。
+      confirmed: requiresProdConfirm ? mysqlProdConfirmed : false
     });
+    setMysqlProdConfirmed(false);
     setMysqlMutationPreviewState({
       open: false,
       loading: false,
@@ -1296,17 +1310,52 @@ export function DataQueryTabPane({
           )}
         </div>
 
+        {/* 生产环境高危二次确认区。 */}
+        {mysqlMutationPreviewState.guardDecision?.decision === "requireConfirmation" && (
+          <div className="border-b border-error/30 bg-error/8 px-6 py-3 text-[12px] text-error">
+            <div>{mysqlMutationPreviewState.guardDecision.reason || "当前处于生产环境（prod），执行变更前需要显式二次确认。"}</div>
+            <label className="mt-2 flex cursor-pointer items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-error checkbox-xs"
+                checked={mysqlProdConfirmed}
+                onChange={(event) => setMysqlProdConfirmed(event.target.checked)}
+              />
+              <span>我已核对 SQL 内容并确认向生产环境提交本次变更</span>
+            </label>
+          </div>
+        )}
+
         {/* 底部动作区：确认后才真正执行数据库写入。 */}
         <div className="modal-action mt-0 border-t border-base-300 px-6 py-4">
-          <button className="btn btn-ghost btn-sm" onClick={closeMysqlMutationPreview} disabled={mysqlMutationPreviewState.loading}>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setMysqlProdConfirmed(false);
+              closeMysqlMutationPreview();
+            }}
+            disabled={mysqlMutationPreviewState.loading}
+          >
             取消
           </button>
           <button
-            className="btn btn-primary btn-sm"
+            className={`btn btn-sm ${
+              mysqlMutationPreviewState.guardDecision?.decision === "requireConfirmation"
+                ? "btn-error"
+                : "btn-primary"
+            }`}
             onClick={() => void handleConfirmMysqlMutationPreview()}
-            disabled={mysqlMutationPreviewState.loading || mysqlMutationPreviewState.items.length === 0}
+            disabled={
+              mysqlMutationPreviewState.loading ||
+              mysqlMutationPreviewState.items.length === 0 ||
+              (mysqlMutationPreviewState.guardDecision?.decision === "requireConfirmation" && !mysqlProdConfirmed)
+            }
           >
-            {mysqlMutationPreviewState.loading ? "执行中..." : "确认执行"}
+            {mysqlMutationPreviewState.loading
+              ? "执行中..."
+              : mysqlMutationPreviewState.guardDecision?.decision === "requireConfirmation"
+                ? "确认执行生产变更"
+                : "确认执行"}
           </button>
         </div>
       </div>

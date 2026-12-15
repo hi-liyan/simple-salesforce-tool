@@ -196,7 +196,12 @@ export function useQueryExecution({
           sortClause,
           offset
         );
-        const rawResult = await api.queryRecords(resolvedSourceId, soql, tabObjectName);
+        // 统一走 v2 受安全网关保护的查询入口，确保所有查询经过 SqlGuard 并落 sql_execution_audit。
+        const guarded = await api.executeGuardedQuery(resolvedSourceId, soql, tabObjectName, false);
+        if (guarded.status === "confirmation_required" || !guarded.result) {
+          throw new Error(String(guarded.guardDecision?.reason || "当前语句需要高危二次确认，请在 SQL 控制台执行。"));
+        }
+        const rawResult = guarded.result;
         const normalizedResult = normalizeQueryResult(rawResult);
         const normalizedRecords = normalizeRecordsWithStableIds(normalizedResult.records, {
           sourceType: normalizedType,
@@ -280,7 +285,12 @@ export function useQueryExecution({
       const mysqlPrimaryKeyField = normalizedType === "mysql"
         ? activeTab.describe?.fields.find((field) => String(field.metadata?.columnKey || "").toUpperCase() === "PRI")?.name || ""
         : "";
-      const rawResult = await api.queryRecords(resolvedSourceId, activeTab.soqlDraft, activeTab.objectName);
+      // 统一走 v2 受安全网关保护的查询入口，确保自定义查询经过 SqlGuard 并落 sql_execution_audit。
+      const guarded = await api.executeGuardedQuery(resolvedSourceId, activeTab.soqlDraft, activeTab.objectName, false);
+      if (guarded.status === "confirmation_required" || !guarded.result) {
+        throw new Error(String(guarded.guardDecision?.reason || "当前语句需要高危二次确认，请在 SQL 控制台执行。"));
+      }
+      const rawResult = guarded.result;
       const normalizedResult = normalizeQueryResult(rawResult);
       const normalizedRecords = normalizeRecordsWithStableIds(normalizedResult.records, {
         sourceType: normalizedType,

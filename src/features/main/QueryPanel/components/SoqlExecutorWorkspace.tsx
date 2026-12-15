@@ -151,6 +151,11 @@ export function SoqlExecutorWorkspace({
     error: string;
     planId?: string;
     planHash?: string;
+    guardDecision?: {
+      decision: "allow" | "deny" | "requireConfirmation";
+      riskLevel?: "low" | "medium" | "high";
+      reason?: string;
+    };
     items: MutationPreviewSqlItem[];
     payload: {
       creates: Record<string, unknown>[];
@@ -1095,6 +1100,7 @@ export function SoqlExecutorWorkspace({
           loading: false,
           planId: prepared.planId,
           planHash: prepared.planHash,
+          guardDecision: prepared.guardDecision,
           items: prepared.previewItems
         }));
       } catch (error) {
@@ -1129,12 +1135,16 @@ export function SoqlExecutorWorkspace({
     }
   }
 
-  // 确认执行两阶段预览计划并刷新结果集。
-  async function handleConfirmMutationPreview() {
+  // 确认执行两阶段预览计划并刷新结果集（prod 环境必须传递 confirmed=true）。
+  async function handleConfirmMutationPreview(confirmed = false) {
     if (!activeTab || !mutationPreview.planId || !mutationPreview.planHash) return;
     setMutationPreview((prev) => ({ ...prev, loading: true, error: "" }));
     try {
-      const result = await api.commitMutationPlan(mutationPreview.planId, mutationPreview.planHash);
+      const result = await api.commitMutationPlan(
+        mutationPreview.planId,
+        mutationPreview.planHash,
+        confirmed
+      );
       const failedItems = result.items.filter((item) => !item.success);
       if (failedItems.length > 0) {
         const firstErr = failedItems[0]?.error || "部分记录提交失败";
@@ -1688,6 +1698,7 @@ export function SoqlExecutorWorkspace({
         loading={mutationPreview.loading}
         error={mutationPreview.error}
         items={mutationPreview.items}
+        guardDecision={mutationPreview.guardDecision}
         summary={{
           creates: mutationPreview.payload.creates.length,
           updates: mutationPreview.payload.updates.length,
@@ -1701,7 +1712,7 @@ export function SoqlExecutorWorkspace({
             error: ""
           }))
         }
-        onConfirm={() => void handleConfirmMutationPreview()}
+        onConfirm={(confirmed) => void handleConfirmMutationPreview(confirmed)}
       />
 
       {/* 保存/编辑常用 SQL 弹窗。 */}
