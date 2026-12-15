@@ -11,6 +11,8 @@ import {
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { closeContextMenu, openContextMenu } from "../context-menu";
+import { buildTabContextMenuNodes } from "./tabContextMenu";
 import { TabOverflowMenu } from "./TabOverflowMenu";
 import { useTabBarState } from "./useTabBarState";
 import { ReusableTabItem, ReusableTabsProps, ReusableTabStatusTone } from "./types";
@@ -276,17 +278,10 @@ export function ReusableTabs({
   embedded = false
 }: ReusableTabsProps) {
   const {
-    contextMenu,
-    contextMenuTab,
     activeDragTab,
     activeDragTabId,
     renamingTabId,
     renamingDraft,
-    hasLeftTabs,
-    hasRightTabs,
-    hasOtherTabs,
-    openContextMenu,
-    closeContextMenu,
     setRenamingDraft,
     startRename,
     commitRename,
@@ -304,6 +299,35 @@ export function ReusableTabs({
     onCloseTabs,
     onRenameTab
   });
+
+  // 统一通过全局单例右键菜单打开当前 Tab 的上下文菜单。
+  const handleOpenTabContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>, tabId: string) => {
+      const targetIndex = tabs.findIndex((item) => item.id === tabId);
+      const targetTab = targetIndex >= 0 ? tabs[targetIndex] : null;
+      if (!targetTab) return;
+
+      openContextMenu(
+        event,
+        buildTabContextMenuNodes({
+          canRename: Boolean(targetTab.renameable && onRenameTab),
+          canCloseCurrent: Boolean(onCloseTab || onCloseTabs),
+          hasLeftTabs: targetIndex > 0,
+          hasRightTabs: targetIndex >= 0 && targetIndex < tabs.length - 1,
+          hasOtherTabs: tabs.length > 1,
+          hasAnyTabs: tabs.length > 0,
+          onRename: onRenameTab ? () => startRename(tabId) : undefined,
+          onCloseCurrent: onCloseTab || onCloseTabs ? () => closeTabs([tabId]) : undefined,
+          onCloseLeft: onCloseTabs ? () => closeTabsByMode("left", tabId) : undefined,
+          onCloseRight: onCloseTabs ? () => closeTabsByMode("right", tabId) : undefined,
+          onCloseOthers: onCloseTabs ? () => closeTabsByMode("others", tabId) : undefined,
+          onCloseAll: onCloseTabs ? () => closeTabsByMode("all", tabId) : undefined
+        }),
+        { sourceId: "tabs.item", minWidth: 176 }
+      );
+    },
+    [closeTabs, closeTabsByMode, onCloseTab, onCloseTabs, onRenameTab, startRename, tabs]
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -456,7 +480,7 @@ export function ReusableTabs({
               renamingDraft: renaming ? renamingDraft : tab.title,
               onRenameDraftChange: setRenamingDraft,
               onActivateTab,
-              onOpenContextMenu: openContextMenu,
+              onOpenContextMenu: handleOpenTabContextMenu,
               onStartRename: startRename,
               onCommitRename: commitRename,
               onCancelRename: cancelRename,
@@ -467,36 +491,6 @@ export function ReusableTabs({
             return (
               <div key={tab.id} data-tab-item-id={tab.id} className="shrink-0">
                 {enableSort ? <SortableTab {...commonProps} /> : <TabView {...commonProps} />}
-                {contextMenu?.tabId === tab.id && contextMenuTab ? (
-                  <div
-                    className="fixed z-[90] min-w-[148px] rounded border border-base-300 bg-base-100 p-1 shadow-xl"
-                    style={{ left: contextMenu.x, top: contextMenu.y }}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <button
-                      className="btn btn-ghost btn-xs w-full justify-start"
-                      disabled={!contextMenuTab.renameable || !onRenameTab}
-                      onClick={() => startRename(tab.id)}
-                    >
-                      重命名
-                    </button>
-                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!onCloseTab && !onCloseTabs} onClick={() => closeTabs([tab.id])}>
-                      关闭当前
-                    </button>
-                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasLeftTabs || !onCloseTabs} onClick={() => closeTabsByMode("left")}>
-                      关闭左侧
-                    </button>
-                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasRightTabs || !onCloseTabs} onClick={() => closeTabsByMode("right")}>
-                      关闭右侧
-                    </button>
-                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={!hasOtherTabs || !onCloseTabs} onClick={() => closeTabsByMode("others")}>
-                      关闭其他
-                    </button>
-                    <button className="btn btn-ghost btn-xs w-full justify-start" disabled={tabs.length === 0 || !onCloseTabs} onClick={() => closeTabsByMode("all")}>
-                      全部关闭
-                    </button>
-                  </div>
-                ) : null}
               </div>
             );
           })}

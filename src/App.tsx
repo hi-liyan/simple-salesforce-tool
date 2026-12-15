@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { ContextMenuHost } from "./components/context-menu";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installNativeShortcutGuard } from "./utils/nativeShortcutGuard";
 
@@ -37,6 +38,8 @@ export default function App() {
         <Suspense fallback={<div className="h-full w-full bg-[#F2F4F7]" />}>
           {page === "auth" ? <LazyAuthPage /> : page === "field-meta" ? <LazyFieldMetaPage /> : <LazyMainPage />}
         </Suspense>
+        {/* 全局单例右键菜单宿主：通过 Portal 挂载到 body，统一管理所有菜单渲染与关闭。 */}
+        <ContextMenuHost />
       </ErrorBoundary>
     </div>
   );

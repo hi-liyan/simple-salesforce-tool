@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, RotateCcw, Save, Sparkles, Table2, Trash2, X } from "lucide-react";
 import { useAiStore } from "../../../../store/useAiStore";
-import { ContextMenu, type ContextMenuEntry } from "../../../../components/ContextMenu";
+import { openContextMenu } from "../../../../components/context-menu";
+import { buildTabContextMenuNodes } from "../../../../components/tabs/tabContextMenu";
 import { DataGrid } from "../../../../components/DataGrid";
 import { NoticeAlert } from "../../../../components/NoticeAlert";
 import { CodeMirrorQueryEditor, type StatementExecutionStatus } from "../../../../components/codemirror/CodeMirrorQueryEditor";
@@ -119,8 +120,6 @@ export function SoqlExecutorWorkspace({
   const [wordWrapEnabled, setWordWrapEnabled] = useState(true);
   const dragStartYRef = useRef(0);
   const dragStartHeightRef = useRef(260);
-  // Tab 右键菜单状态。
-  const [tabContextMenu, setTabContextMenu] = useState<{ x: number; y: number; tabId: string } | null>(null);
   // 编辑器与底部面板的分栏容器。
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   // 当前激活编辑器的最新选中文本（同步引用）。
@@ -257,23 +256,6 @@ export function SoqlExecutorWorkspace({
     }, 3200);
     return () => window.clearTimeout(timer);
   }, [activeTab?.id, activeTab?.notice, setTabs]);
-
-  // 关闭 Tab 右键菜单监听。
-  useEffect(() => {
-    if (!tabContextMenu) return;
-    const closeMenu = () => setTabContextMenu(null);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
-    };
-    window.addEventListener("click", closeMenu);
-    window.addEventListener("scroll", closeMenu, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("click", closeMenu);
-      window.removeEventListener("scroll", closeMenu, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [tabContextMenu]);
 
   // 同步当前激活 Tab 的选区文本引用。
   useEffect(() => {
@@ -1256,9 +1238,24 @@ export function SoqlExecutorWorkspace({
                       : "border-transparent bg-transparent text-neutral/75 hover:bg-base-200/80 hover:text-neutral"
                   }`}
                   onContextMenu={(event) => {
-                    event.preventDefault();
                     setActiveTabId(tab.id);
-                    setTabContextMenu({ x: event.clientX, y: event.clientY, tabId: tab.id });
+                    openContextMenu(
+                      event,
+                      buildTabContextMenuNodes({
+                        canRename: false,
+                        canCloseCurrent: true,
+                        hasLeftTabs: tabIndex > 0,
+                        hasRightTabs: tabIndex >= 0 && tabIndex < tabs.length - 1,
+                        hasOtherTabs: tabs.length > 1,
+                        hasAnyTabs: tabs.length > 0,
+                        onCloseCurrent: () => storeCloseTab(tab.id),
+                        onCloseLeft: () => closeLeftTabs(tab.id),
+                        onCloseRight: () => closeRightTabs(tab.id),
+                        onCloseOthers: () => closeOtherTabs(tab.id),
+                        onCloseAll: () => closeAllTabs()
+                      }),
+                      { sourceId: "soqlWorkspace.tab", minWidth: 176 }
+                    );
                   }}
                 >
                   <button
@@ -1276,59 +1273,6 @@ export function SoqlExecutorWorkspace({
                   >
                     <X size={12} />
                   </button>
-                  {tabContextMenu?.tabId === tab.id && (
-                    <ContextMenu
-                      x={tabContextMenu.x}
-                      y={tabContextMenu.y}
-                      minWidthClassName="min-w-[132px]"
-                      entries={[
-                        {
-                          id: "close-current",
-                          label: "关闭当前",
-                          onClick: () => {
-                            storeCloseTab(tab.id);
-                            setTabContextMenu(null);
-                          }
-                        },
-                        {
-                          id: "close-left",
-                          label: "关闭左侧",
-                          disabled: tabIndex <= 0,
-                          onClick: () => {
-                            closeLeftTabs(tab.id);
-                            setTabContextMenu(null);
-                          }
-                        },
-                        {
-                          id: "close-right",
-                          label: "关闭右侧",
-                          disabled: tabIndex < 0 || tabIndex >= tabs.length - 1,
-                          onClick: () => {
-                            closeRightTabs(tab.id);
-                            setTabContextMenu(null);
-                          }
-                        },
-                        {
-                          id: "close-other",
-                          label: "关闭其他",
-                          disabled: tabs.length <= 1,
-                          onClick: () => {
-                            closeOtherTabs(tab.id);
-                            setTabContextMenu(null);
-                          }
-                        },
-                        {
-                          id: "close-all",
-                          label: "全部关闭",
-                          disabled: tabs.length === 0,
-                          onClick: () => {
-                            closeAllTabs();
-                            setTabContextMenu(null);
-                          }
-                        }
-                      ] satisfies ContextMenuEntry[]}
-                    />
-                  )}
                 </div>
               );
             })}

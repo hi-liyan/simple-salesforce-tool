@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { api } from "../../../../api";
-import { ContextMenu, type ContextMenuEntry } from "../../../../components/ContextMenu";
+import { openContextMenu } from "../../../../components/context-menu";
 import { getDataSourceDriver } from "../../../../drivers/registry";
 import type { BackupScope, SalesforceObject, SalesforceSource, VirtualView } from "../../../../types";
 import { useSourceTreeState, type QueryTreeRenderNode } from "../hooks/useSourceTreeState.ts";
@@ -150,13 +150,6 @@ export function QuerySourceTree({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nodeElementMapRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [pendingScrollNodeId, setPendingScrollNodeId] = useState("");
-  const [nodeContextMenu, setNodeContextMenu] = useState<{
-    x: number;
-    y: number;
-    node: QueryTreeRenderNode;
-    source: SalesforceSource;
-    objectItem: SalesforceObject | null;
-  } | null>(null);
 
   const sourceSurfaceBackgroundById = useMemo(
     () =>
@@ -242,25 +235,6 @@ export function QuerySourceTree({
     nodeElementMapRef.current[nodeId] = element;
   }, []);
 
-  // 全局关闭右键菜单：点击空白、滚动、按下 ESC 时关闭。
-  useEffect(() => {
-    if (!nodeContextMenu) return;
-
-    const closeMenu = () => setNodeContextMenu(null);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
-    };
-
-    window.addEventListener("click", closeMenu);
-    window.addEventListener("scroll", closeMenu, true);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("click", closeMenu);
-      window.removeEventListener("scroll", closeMenu, true);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [nodeContextMenu]);
-
   // 节点定位滚动。
   useEffect(() => {
     if (!pendingScrollNodeId) return;
@@ -341,270 +315,234 @@ export function QuerySourceTree({
     [resolveObjectItemFromNode]
   );
 
-  // 打开任意树节点的右键菜单。
+  // 统一通过全局单例右键菜单打开任意树节点上下文菜单（动作执行前引擎会自动关闭菜单）。
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>, node: QueryTreeRenderNode) => {
-      event.preventDefault();
-      event.stopPropagation();
       const source = sourceMap.get(node.sourceId);
       if (!source) return;
       const objectItem = resolveObjectItemFromNode(node);
-      setNodeContextMenu({
-        x: event.clientX,
-        y: event.clientY,
+      const entries = buildSourceTreeContextMenuEntries({
         node,
         source,
-        objectItem
-      });
-    },
-    [resolveObjectItemFromNode, sourceMap]
-  );
-
-  // 构建四级右键上下文菜单项。
-  const contextMenuEntries = useMemo<ContextMenuEntry[]>(() => {
-    if (!nodeContextMenu) return [];
-    return buildSourceTreeContextMenuEntries({
-      node: nodeContextMenu.node,
-      source: nodeContextMenu.source,
-      objectItem: nodeContextMenu.objectItem,
-      handlers: {
-        onOpenObjectData: (source, objectItem) => {
-          setNodeContextMenu(null);
-          if (!objectItem.queryable) {
-            onNotQueryableObjectClick?.(objectItem);
-            return;
-          }
-          onOpenObject(objectItem, source);
-        },
-        onOpenConsole: (source, initialSql) => {
-          setNodeContextMenu(null);
-          onOpenConsole?.(source, initialSql);
-        },
-        onRefreshSource: (source) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              await refreshSourceById(source.id);
-              if (onRefreshSourceWorkspace) {
-                await onRefreshSourceWorkspace(source.id);
+        objectItem,
+        handlers: {
+          onOpenObjectData: (targetSource, targetObject) => {
+            if (!targetObject.queryable) {
+              onNotQueryableObjectClick?.(targetObject);
+              return;
+            }
+            onOpenObject(targetObject, targetSource);
+          },
+          onOpenConsole: (targetSource, initialSql) => {
+            onOpenConsole?.(targetSource, initialSql);
+          },
+          onRefreshSource: (targetSource) => {
+            void (async () => {
+              try {
+                await refreshSourceById(targetSource.id);
+                if (onRefreshSourceWorkspace) {
+                  await onRefreshSourceWorkspace(targetSource.id);
+                }
+                onNotify?.(`已刷新数据源 ${targetSource.name}`, "success");
+              } catch (error) {
+                onNotify?.(`刷新数据源失败：${String(error)}`, "error");
               }
-              onNotify?.(`已刷新数据源 ${source.name}`, "success");
-            } catch (error) {
-              onNotify?.(`刷新数据源失败：${String(error)}`, "error");
-            }
-          })();
-        },
-        onRefreshGroup: (source, groupType) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              await refreshGroupItems(source.id, groupType);
-              onNotify?.(`已刷新 ${groupType} 列表`, "success");
-            } catch (error) {
-              onNotify?.(`刷新 ${groupType} 列表失败：${String(error)}`, "error");
-            }
-          })();
-        },
-        onTestSourceConnection: (source) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              const secret = await api.getSourceSecretView(source.id);
-              const driver = getDataSourceDriver(source.sourceType);
-              const hydrated = driver.hydrateSourceSecrets(source, secret);
-              await api.testSourceConnection({
-                name: hydrated.name,
-                sourceType: hydrated.sourceType,
-                configJson: hydrated.configJson,
-                instanceUrl: hydrated.instanceUrl,
-                accessToken: hydrated.accessToken || "",
-                apiVersion: hydrated.apiVersion
-              });
-              onNotify?.(`数据源 ${source.name} 连接正常`, "success");
-            } catch (error) {
-              onNotify?.(`连接测试失败：${String(error)}`, "error");
-            }
-          })();
-        },
-        onCollapseSource: (sourceId) => {
-          setNodeContextMenu(null);
-          collapseSourceNodes(sourceId);
-        },
-        onEditSource: (source) => {
-          setNodeContextMenu(null);
-          emitOpenSourceModal("edit", source);
-        },
-        onDuplicateSource: (source) => {
-          setNodeContextMenu(null);
-          emitOpenSourceModal("duplicate", source);
-        },
-        onDeleteSource: (source) => {
-          setNodeContextMenu(null);
-          emitDeleteSourceRequest(source);
-        },
-        onCreateTable: (source) => {
-          setNodeContextMenu(null);
-          setTableDesignerModal({ open: true, sourceId: source.id, tableName: null });
-        },
-        onEditTable: (source, tableName) => {
-          setNodeContextMenu(null);
-          setTableDesignerModal({ open: true, sourceId: source.id, tableName });
-        },
-        onExportTableData: (source, tableName) => {
-          setNodeContextMenu(null);
-          setExportModal({ open: true, sourceId: source.id, objectName: tableName });
-        },
-        onBackupDatabase: (source) => {
-          setNodeContextMenu(null);
-          setBackupModal({
-            open: true,
-            sourceId: source.id,
-            sourceName: source.name,
-            scope: "database"
-          });
-        },
-        onBackupTable: (source, tableName) => {
-          setNodeContextMenu(null);
-          setBackupModal({
-            open: true,
-            sourceId: source.id,
-            sourceName: source.name,
-            scope: "table",
-            tableName
-          });
-        },
-        onOpenAuthWindow: () => {
-          setNodeContextMenu(null);
-          onOpenAuthWindow?.();
-        },
-        onRefreshObject: (source, objectName) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              await refreshObjectColumns(source.id, objectName);
-              const driver = getDataSourceDriver(source.sourceType);
-              if (driver.capabilities.supportsDdl) {
-                await onRefreshMysqlObjectMetadata(objectName, source.id);
+            })();
+          },
+          onRefreshGroup: (targetSource, groupType) => {
+            void (async () => {
+              try {
+                await refreshGroupItems(targetSource.id, groupType);
+                onNotify?.(`已刷新 ${groupType} 列表`, "success");
+              } catch (error) {
+                onNotify?.(`刷新 ${groupType} 列表失败：${String(error)}`, "error");
               }
-              onNotify?.(`已刷新表 ${objectName} 结构`, "success");
-            } catch (error) {
-              onNotify?.(`刷新表结构失败：${String(error)}`, "error");
-            }
-          })();
-        },
-        onCopyText: (text, label) => {
-          setNodeContextMenu(null);
-          void navigator.clipboard.writeText(text).then(() => {
-            onNotify?.(`已复制 ${label}`, "success");
-          });
-        },
-        onCopyObjectDdl: (source, objectName) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              const ddl = await api.getObjectDdl(source.id, objectName);
-              const text = ddl.createTableDdl || "";
-              if (!text) {
-                onNotify?.("未获取到建表 DDL", "error");
-                return;
+            })();
+          },
+          onTestSourceConnection: (targetSource) => {
+            void (async () => {
+              try {
+                const secret = await api.getSourceSecretView(targetSource.id);
+                const driver = getDataSourceDriver(targetSource.sourceType);
+                const hydrated = driver.hydrateSourceSecrets(targetSource, secret);
+                await api.testSourceConnection({
+                  name: hydrated.name,
+                  sourceType: hydrated.sourceType,
+                  configJson: hydrated.configJson,
+                  instanceUrl: hydrated.instanceUrl,
+                  accessToken: hydrated.accessToken || "",
+                  apiVersion: hydrated.apiVersion
+                });
+                onNotify?.(`数据源 ${targetSource.name} 连接正常`, "success");
+              } catch (error) {
+                onNotify?.(`连接测试失败：${String(error)}`, "error");
               }
-              await navigator.clipboard.writeText(text);
-              onNotify?.(`已复制 ${objectName} 建表 DDL`, "success");
-            } catch (error) {
-              onNotify?.(`获取 DDL 失败：${String(error)}`, "error");
-            }
-          })();
-        },
-        onOpenCloudListPage: (source, objectItem) => {
-          setNodeContextMenu(null);
-          if (!objectItem.queryable) {
-            onNotQueryableObjectClick?.(objectItem);
-            return;
-          }
-          void api.openObjectListPage(source.id, objectItem.name);
-        },
-        onOpenCloudEditPage: (source, objectItem) => {
-          setNodeContextMenu(null);
-          void api.openObjectEditPage(source.id, objectItem.name);
-        },
-        onViewSchemaObjectDdl: (source, objectKind, objectName, routineType) => {
-          setNodeContextMenu(null);
-          const kindLabel =
-            objectKind === "routine"
-              ? routineType?.toUpperCase() === "FUNCTION"
-                ? "函数"
-                : "存储过程"
-              : objectKind === "trigger"
-                ? "触发器"
-                : "定时事件";
-          setSchemaDdlModal({
-            open: true,
-            title: `${kindLabel} ${objectName} 定义`,
-            ddlText: "",
-            loading: true,
-            errorText: ""
-          });
-          void api
-            .getSchemaObjectDdl(source.id, objectKind, objectName, routineType)
-            .then((ddl) => {
-              setSchemaDdlModal((prev) => ({ ...prev, ddlText: ddl, loading: false }));
-            })
-            .catch((error) => {
-              setSchemaDdlModal((prev) => ({
-                ...prev,
-                loading: false,
-                errorText: String(error)
-              }));
+            })();
+          },
+          onCollapseSource: (sourceId) => {
+            collapseSourceNodes(sourceId);
+          },
+          onEditSource: (targetSource) => {
+            emitOpenSourceModal("edit", targetSource);
+          },
+          onDuplicateSource: (targetSource) => {
+            emitOpenSourceModal("duplicate", targetSource);
+          },
+          onDeleteSource: (targetSource) => {
+            emitDeleteSourceRequest(targetSource);
+          },
+          onCreateTable: (targetSource) => {
+            setTableDesignerModal({ open: true, sourceId: targetSource.id, tableName: null });
+          },
+          onEditTable: (targetSource, tableName) => {
+            setTableDesignerModal({ open: true, sourceId: targetSource.id, tableName });
+          },
+          onExportTableData: (targetSource, tableName) => {
+            setExportModal({ open: true, sourceId: targetSource.id, objectName: tableName });
+          },
+          onBackupDatabase: (targetSource) => {
+            setBackupModal({
+              open: true,
+              sourceId: targetSource.id,
+              sourceName: targetSource.name,
+              scope: "database"
             });
-        },
-        onCreateVirtualView: (source) => {
-          setNodeContextMenu(null);
-          setVirtualViewModal({ open: true, sourceId: source.id, editingView: null });
-        },
-        onEditVirtualView: (source, viewNode) => {
-          setNodeContextMenu(null);
-          setVirtualViewModal({
-            open: true,
-            sourceId: source.id,
-            editingView: {
-              id: viewNode.viewId,
-              sourceId: source.id,
-              name: viewNode.viewName,
-              sqlText: viewNode.sqlText,
-              description: viewNode.description ?? null,
-              createdAt: "",
-              updatedAt: ""
+          },
+          onBackupTable: (targetSource, tableName) => {
+            setBackupModal({
+              open: true,
+              sourceId: targetSource.id,
+              sourceName: targetSource.name,
+              scope: "table",
+              tableName
+            });
+          },
+          onOpenAuthWindow: () => {
+            onOpenAuthWindow?.();
+          },
+          onRefreshObject: (targetSource, objectName) => {
+            void (async () => {
+              try {
+                await refreshObjectColumns(targetSource.id, objectName);
+                const driver = getDataSourceDriver(targetSource.sourceType);
+                if (driver.capabilities.supportsDdl) {
+                  await onRefreshMysqlObjectMetadata(objectName, targetSource.id);
+                }
+                onNotify?.(`已刷新表 ${objectName} 结构`, "success");
+              } catch (error) {
+                onNotify?.(`刷新表结构失败：${String(error)}`, "error");
+              }
+            })();
+          },
+          onCopyText: (text, label) => {
+            void navigator.clipboard.writeText(text).then(() => {
+              onNotify?.(`已复制 ${label}`, "success");
+            });
+          },
+          onCopyObjectDdl: (targetSource, objectName) => {
+            void (async () => {
+              try {
+                const ddl = await api.getObjectDdl(targetSource.id, objectName);
+                const text = ddl.createTableDdl || "";
+                if (!text) {
+                  onNotify?.("未获取到建表 DDL", "error");
+                  return;
+                }
+                await navigator.clipboard.writeText(text);
+                onNotify?.(`已复制 ${objectName} 建表 DDL`, "success");
+              } catch (error) {
+                onNotify?.(`获取 DDL 失败：${String(error)}`, "error");
+              }
+            })();
+          },
+          onOpenCloudListPage: (targetSource, targetObject) => {
+            if (!targetObject.queryable) {
+              onNotQueryableObjectClick?.(targetObject);
+              return;
             }
-          });
-        },
-        onDeleteVirtualView: (source, viewNode) => {
-          setNodeContextMenu(null);
-          void (async () => {
-            try {
-              await api.deleteVirtualView(viewNode.viewId);
-              await refreshGroupItems(source.id, "virtual-views");
-              onNotify?.(`已删除虚拟视图 ${viewNode.viewName}`, "success");
-            } catch (error) {
-              onNotify?.(`删除虚拟视图失败：${String(error)}`, "error");
-            }
-          })();
+            void api.openObjectListPage(targetSource.id, targetObject.name);
+          },
+          onOpenCloudEditPage: (targetSource, targetObject) => {
+            void api.openObjectEditPage(targetSource.id, targetObject.name);
+          },
+          onViewSchemaObjectDdl: (targetSource, objectKind, objectName, routineType) => {
+            const kindLabel =
+              objectKind === "routine"
+                ? routineType?.toUpperCase() === "FUNCTION"
+                  ? "函数"
+                  : "存储过程"
+                : objectKind === "trigger"
+                  ? "触发器"
+                  : "定时事件";
+            setSchemaDdlModal({
+              open: true,
+              title: `${kindLabel} ${objectName} 定义`,
+              ddlText: "",
+              loading: true,
+              errorText: ""
+            });
+            void api
+              .getSchemaObjectDdl(targetSource.id, objectKind, objectName, routineType)
+              .then((ddl) => {
+                setSchemaDdlModal((prev) => ({ ...prev, ddlText: ddl, loading: false }));
+              })
+              .catch((error) => {
+                setSchemaDdlModal((prev) => ({
+                  ...prev,
+                  loading: false,
+                  errorText: String(error)
+                }));
+              });
+          },
+          onCreateVirtualView: (targetSource) => {
+            setVirtualViewModal({ open: true, sourceId: targetSource.id, editingView: null });
+          },
+          onEditVirtualView: (targetSource, viewNode) => {
+            setVirtualViewModal({
+              open: true,
+              sourceId: targetSource.id,
+              editingView: {
+                id: viewNode.viewId,
+                sourceId: targetSource.id,
+                name: viewNode.viewName,
+                sqlText: viewNode.sqlText,
+                description: viewNode.description ?? null,
+                createdAt: "",
+                updatedAt: ""
+              }
+            });
+          },
+          onDeleteVirtualView: (targetSource, viewNode) => {
+            void (async () => {
+              try {
+                await api.deleteVirtualView(viewNode.viewId);
+                await refreshGroupItems(targetSource.id, "virtual-views");
+                onNotify?.(`已删除虚拟视图 ${viewNode.viewName}`, "success");
+              } catch (error) {
+                onNotify?.(`删除虚拟视图失败：${String(error)}`, "error");
+              }
+            })();
+          }
         }
-      }
-    });
-  }, [
-    nodeContextMenu,
-    collapseSourceNodes,
-    onNotQueryableObjectClick,
-    onNotify,
-    onOpenAuthWindow,
-    onOpenConsole,
-    onOpenObject,
-    onRefreshMysqlObjectMetadata,
-    onRefreshSourceWorkspace,
-    refreshGroupItems,
-    refreshObjectColumns,
-    refreshSourceById
-  ]);
+      });
+      openContextMenu(event, entries, { sourceId: `sourceTree.${node.kind}`, minWidth: 212 });
+    },
+    [
+      collapseSourceNodes,
+      onNotQueryableObjectClick,
+      onNotify,
+      onOpenAuthWindow,
+      onOpenConsole,
+      onOpenObject,
+      onRefreshMysqlObjectMetadata,
+      onRefreshSourceWorkspace,
+      refreshGroupItems,
+      refreshObjectColumns,
+      refreshSourceById,
+      resolveObjectItemFromNode,
+      sourceMap
+    ]
+  );
 
   if (sources.length === 0) {
     return (
@@ -634,10 +572,6 @@ export function QuerySourceTree({
           />
         </div>
       </div>
-
-      {nodeContextMenu && (
-        <ContextMenu x={nodeContextMenu.x} y={nodeContextMenu.y} entries={contextMenuEntries} />
-      )}
 
       {/* 表结构设计器弹窗（新建表 / 编辑表结构） */}
       <TableDesignerModal

@@ -150,10 +150,11 @@ export function useTabBarState({
     }
   }
 
-  // 根据批量关闭模式关闭标签。
-  function closeTabsByMode(mode: "left" | "right" | "others" | "all") {
-    if (!contextMenuTab) return;
-    closeTabs(getTabIdsByCloseMode(tabs, contextMenuTab.id, mode));
+  // 根据批量关闭模式关闭标签：支持显式传入目标 tabId（适配全局右键菜单）。
+  function closeTabsByMode(mode: "left" | "right" | "others" | "all", targetTabId?: string) {
+    const resolvedTabId = targetTabId ?? contextMenuTab?.id;
+    if (!resolvedTabId) return;
+    closeTabs(getTabIdsByCloseMode(tabs, resolvedTabId, mode));
   }
 
   // 拖拽开始时记录活动项并关闭菜单。

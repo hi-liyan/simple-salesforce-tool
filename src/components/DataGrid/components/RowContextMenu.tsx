@@ -1,4 +1,6 @@
-import { ContextMenu, type ContextMenuEntry } from "../../ContextMenu";
+import { useEffect, useRef } from "react";
+import { Braces, Copy, Eraser, ExternalLink, FileSpreadsheet, FileText, RotateCcw, TerminalSquare } from "lucide-react";
+import { closeContextMenu, openContextMenu, type ContextMenuNode } from "../../context-menu";
 import type { ExportFormat } from "../../../types";
 import { RowContextMenuState } from "../types";
 
@@ -21,7 +23,7 @@ type RowContextMenuProps = {
   showOpenRecordPage: boolean;
 };
 
-// 行右键菜单：统一封装复制、置空、打开记录页动作。
+// 行右键菜单：桥接全局单例右键菜单引擎，提供分组、图标与「复制为」二级子菜单。
 export function RowContextMenu({
   menuState,
   onCopyCell,
@@ -32,75 +34,127 @@ export function RowContextMenu({
   canOpenRecordPage,
   showOpenRecordPage
 }: RowContextMenuProps) {
-  // 菜单项列表：仅复用展示容器，动作仍由 DataGrid 自己提供。
-  const entries: ContextMenuEntry[] = [
-    {
-      id: "copy-cell",
-      label: "复制单元格",
-      onClick: () => {
-        onCopyCell(); // 复制当前单元格数据并关闭菜单。
-      }
-    },
-    {
-      id: "copy-rows-sep",
-      type: "separator"
-    },
-    {
-      id: "copy-rows-sql",
-      label: "复制为 SQL INSERT",
-      onClick: () => onCopyRowsAsFormat("sqlInsert")
-    },
-    {
-      id: "copy-rows-json",
-      label: "复制为 JSON",
-      onClick: () => onCopyRowsAsFormat("json")
-    },
-    {
-      id: "copy-rows-csv",
-      label: "复制为 CSV",
-      onClick: () => onCopyRowsAsFormat("csv")
-    },
-    {
-      id: "copy-rows-md",
-      label: "复制为 Markdown",
-      onClick: () => onCopyRowsAsFormat("markdown")
-    },
-    {
-      id: "copy-rows-end-sep",
-      type: "separator"
-    },
-    ...(menuState.canSetNullish
-      ? [{
-          id: "set-nullish",
-          label: menuState.nullishActionLabel,
-          onClick: () => {
-            onSetNullish(); // 可空字段支持“一键置空”。
-          }
-        } satisfies ContextMenuEntry]
-      : []),
-    ...(menuState.canSetDefaultValue
-      ? [{
-          id: "set-default-value",
-          label: menuState.defaultValueActionLabel,
-          onClick: () => {
-            onSetDefaultValue(); // 恢复字段默认值语义。
-          }
-        } satisfies ContextMenuEntry]
-      : []),
-    ...(showOpenRecordPage
-      ? [{
-          id: "open-record-page",
-          label: "打开 Salesforce 记录页",
-          disabled: !canOpenRecordPage,
-          onClick: () => {
-            onOpenRecordPage(); // 触发菜单动作并关闭菜单。
-          }
-        } satisfies ContextMenuEntry]
-      : [])
-  ];
+  // 缓存最新回调函数，避免父组件重渲染导致菜单闪烁重建。
+  const callbacksRef = useRef({
+    onCopyCell,
+    onCopyRowsAsFormat,
+    onSetNullish,
+    onSetDefaultValue,
+    onOpenRecordPage
+  });
+  callbacksRef.current = {
+    onCopyCell,
+    onCopyRowsAsFormat,
+    onSetNullish,
+    onSetDefaultValue,
+    onOpenRecordPage
+  };
 
-  return (
-    /* DataGrid 行右键菜单：复用公共菜单容器，保留自身动作逻辑。 */
-    <ContextMenu x={menuState.x} y={menuState.y} entries={entries} />
-  );
+  useEffect(() => {
+    const entries: ContextMenuNode[] = [
+      {
+        type: "group",
+        id: "grid-clipboard",
+        label: "剪贴板",
+        items: [
+          {
+            id: "copy-cell",
+            label: "复制单元格",
+            icon: <Copy size={13} />,
+            shortcut: "Ctrl+C",
+            onSelect: () => callbacksRef.current.onCopyCell()
+          },
+          {
+            type: "submenu",
+            id: "copy-rows-as",
+            label: "复制为",
+            icon: <FileSpreadsheet size={13} />,
+            items: [
+              {
+                id: "copy-rows-sql",
+                label: "SQL INSERT",
+                icon: <TerminalSquare size={13} />,
+                onSelect: () => callbacksRef.current.onCopyRowsAsFormat("sqlInsert")
+              },
+              {
+                id: "copy-rows-json",
+                label: "JSON",
+                icon: <Braces size={13} />,
+                onSelect: () => callbacksRef.current.onCopyRowsAsFormat("json")
+              },
+              {
+                id: "copy-rows-csv",
+                label: "CSV",
+                icon: <FileSpreadsheet size={13} />,
+                onSelect: () => callbacksRef.current.onCopyRowsAsFormat("csv")
+              },
+              {
+                id: "copy-rows-md",
+                label: "Markdown",
+                icon: <FileText size={13} />,
+                onSelect: () => callbacksRef.current.onCopyRowsAsFormat("markdown")
+              }
+            ]
+          }
+        ]
+      },
+      {
+        type: "group",
+        id: "grid-edit",
+        label: "编辑",
+        items: [
+          {
+            id: "set-nullish",
+            label: menuState.nullishActionLabel,
+            icon: <Eraser size={13} />,
+            hidden: !menuState.canSetNullish,
+            onSelect: () => callbacksRef.current.onSetNullish()
+          },
+          {
+            id: "set-default-value",
+            label: menuState.defaultValueActionLabel,
+            icon: <RotateCcw size={13} />,
+            hidden: !menuState.canSetDefaultValue,
+            onSelect: () => callbacksRef.current.onSetDefaultValue()
+          }
+        ]
+      },
+      {
+        type: "group",
+        id: "grid-external",
+        label: "外部",
+        items: [
+          {
+            id: "open-record-page",
+            label: "打开记录页",
+            icon: <ExternalLink size={13} />,
+            hidden: !showOpenRecordPage,
+            disabled: !canOpenRecordPage,
+            onSelect: () => callbacksRef.current.onOpenRecordPage()
+          }
+        ]
+      }
+    ];
+
+    openContextMenu(
+      { clientX: menuState.x, clientY: menuState.y },
+      entries,
+      { sourceId: "datagrid.row", minWidth: 204 }
+    );
+
+    return () => {
+      closeContextMenu(); // 行内注释：卸载时同步收起全局单例菜单。
+    };
+  }, [
+    menuState.x,
+    menuState.y,
+    menuState.canSetNullish,
+    menuState.nullishActionLabel,
+    menuState.canSetDefaultValue,
+    menuState.defaultValueActionLabel,
+    showOpenRecordPage,
+    canOpenRecordPage
+  ]);
+
+  return null;
 }
