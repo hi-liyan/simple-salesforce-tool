@@ -325,6 +325,24 @@ pub async fn describe_object(
     }
 }
 
+/// 获取当前登录用户上下文（时区/地区），供前端展示 datetime 时区换算。
+#[tauri::command]
+pub async fn get_current_user_context(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source_id: String,
+) -> Result<crate::models::CurrentUserContext, String> {
+    let source = load_runtime_source_async(&app, source_id).await?;
+    let driver = state
+        .driver_registry
+        .get(&source.source_type)
+        .map_err(AppError::to_string_error)?;
+    driver
+        .get_current_user_context(&source)
+        .await
+        .map_err(AppError::to_string_error)
+}
+
 /// 读取对象 DDL（MySQL 返回建表/索引/约束 DDL）。
 #[tauri::command]
 pub async fn get_object_ddl(

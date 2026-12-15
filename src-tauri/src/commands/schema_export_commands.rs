@@ -89,6 +89,62 @@ pub async fn export_data_to_file(
         .map_err(|err| err.to_string())?;
     let state = app.state::<AppState>();
     let task_id = request.task_id.clone();
+    // 行内注释：导出只允许执行严格只读查询，经统一安全网关校验并写入 sql_execution_audit（失败即拦截）。
+    let sql_text = request.sql.trim();
+    if !sql_text.is_empty() {
+        let environment = crate::services::sql_guard::resolve_source_environment(&source);
+        let decision = crate::services::sql_guard::evaluate_sql_safety(
+            sql_text,
+            &crate::services::sql_guard::SqlGuardContext {
+                environment: environment.clone(),
+                read_only: true,
+                confirmed: false,
+            },
+        );
+        if let crate::services::sql_guard::SqlGuardDecision::Deny {
+            statement_type,
+            reason,
+        } = decision
+        {
+            crate::services::audit_service::AuditService::new(&state.storage)
+                .record_sql_execution(&crate::storage::audit_repo::SqlExecutionAuditRecord {
+                    source_id: source.id.clone(),
+                    source_name: source.name.clone(),
+                    environment,
+                    operation_source: "data_export".to_string(),
+                    raw_sql: sql_text.to_string(),
+                    executed_sql: String::new(),
+                    statement_type,
+                    risk_level: "blocked".to_string(),
+                    plan_hash: String::new(),
+                    rows_affected: 0,
+                    rows_returned: 0,
+                    duration_ms: 0,
+                    success: false,
+                    error_message: reason.clone(),
+                })
+                .map_err(|err| err.to_string())?;
+            return Err(format!("数据导出只允许只读查询：{reason}"));
+        }
+        crate::services::audit_service::AuditService::new(&state.storage)
+            .record_sql_execution(&crate::storage::audit_repo::SqlExecutionAuditRecord {
+                source_id: source.id.clone(),
+                source_name: source.name.clone(),
+                environment,
+                operation_source: "data_export".to_string(),
+                raw_sql: sql_text.to_string(),
+                executed_sql: sql_text.to_string(),
+                statement_type: "SELECT".to_string(),
+                risk_level: "low".to_string(),
+                plan_hash: String::new(),
+                rows_affected: 0,
+                rows_returned: 0,
+                duration_ms: 0,
+                success: true,
+                error_message: String::new(),
+            })
+            .map_err(|err| err.to_string())?;
+    }
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {

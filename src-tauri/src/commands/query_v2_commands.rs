@@ -3,7 +3,7 @@ use tauri::State;
 use crate::app_state::AppState;
 use crate::drivers::{ConsoleTransactionStatus, TransactionMode};
 use crate::error::AppError;
-use crate::models::{MutationExecutionResult, RecordSaveWithDeletePayload};
+use crate::models::{MutationExecutionResult, RecordSavePayload, RecordSaveWithDeletePayload};
 use crate::modules::sql_lsp::{diagnose_sql_ast, split_sql_statements, SqlDiagnostic};
 use crate::services::query_service::{GuardedQueryResponse, PreparedMutationPlanDto, QueryService};
 
@@ -142,15 +142,75 @@ pub async fn prepare_mutation_plan(
         .map_err(AppError::to_string_error)
 }
 
-/// 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览的变更计划。
+/// 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览的变更计划（prod 环境必须传 confirmed=true）。
 #[tauri::command]
 pub async fn commit_mutation_plan(
     state: State<'_, AppState>,
     plan_id: String,
     plan_hash: String,
+    confirmed: Option<bool>,
 ) -> Result<MutationExecutionResult, String> {
     QueryService::new(&state.storage, &state.driver_registry)
-        .commit_mutation_plan(&state.mutation_plan_cache, &plan_id, &plan_hash)
+        .commit_mutation_plan(
+            &state.mutation_plan_cache,
+            &plan_id,
+            &plan_hash,
+            confirmed.unwrap_or(false),
+        )
+        .await
+        .map_err(AppError::to_string_error)
+}
+
+/// 统一批量保存记录（无预览直提交路径，强制签发 ExecutionPermit 并落 sql_execution_audit）。
+#[tauri::command]
+pub async fn save_records(
+    state: State<'_, AppState>,
+    payload: RecordSavePayload,
+    confirmed: Option<bool>,
+) -> Result<(), String> {
+    QueryService::new(&state.storage, &state.driver_registry)
+        .save_records_direct(
+            &payload.source_id,
+            &payload.object_name,
+            payload.creates,
+            payload.updates,
+            confirmed.unwrap_or(false),
+        )
+        .await
+        .map_err(AppError::to_string_error)
+}
+
+/// 统一批量保存记录（新增+更新+删除，单事务；强制签发 ExecutionPermit 并落 sql_execution_audit）。
+#[tauri::command]
+pub async fn save_records_with_deletes(
+    state: State<'_, AppState>,
+    payload: RecordSaveWithDeletePayload,
+    confirmed: Option<bool>,
+) -> Result<MutationExecutionResult, String> {
+    QueryService::new(&state.storage, &state.driver_registry)
+        .save_records_with_deletes_direct(
+            &payload.source_id,
+            &payload.object_name,
+            payload.creates,
+            payload.updates,
+            payload.deletes,
+            confirmed.unwrap_or(false),
+        )
+        .await
+        .map_err(AppError::to_string_error)
+}
+
+/// 统一删除单条记录（强制签发 ExecutionPermit 并落 sql_execution_audit）。
+#[tauri::command]
+pub async fn delete_record(
+    state: State<'_, AppState>,
+    source_id: String,
+    object_name: String,
+    record_id: String,
+    confirmed: Option<bool>,
+) -> Result<(), String> {
+    QueryService::new(&state.storage, &state.driver_registry)
+        .delete_record_direct(&source_id, &object_name, &record_id, confirmed.unwrap_or(false))
         .await
         .map_err(AppError::to_string_error)
 }
