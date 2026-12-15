@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Crosshair, FoldVertical, Plus, RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ObjectDdl, ObjectDescribe, SalesforceObject, SalesforceSource } from "../../../../types";
+import { emitOpenSourceModal } from "../../../source-manager/sourceModalEvents.ts";
 import type { QuerySourceObjectSearchResult } from "../logic/sourceObjectSearch.ts";
-import { QuerySidebarSearch } from "./QuerySidebarSearch";
 import { QuerySourceTree } from "./QuerySourceTree";
+import { QueryTreeSpeedSearch } from "./QueryTreeSpeedSearch";
 
 type QuerySidebarProps = {
   // 数据源列表。
@@ -33,13 +35,22 @@ type QuerySidebarProps = {
   onNotQueryableObjectClick?: (item: SalesforceObject) => void;
   // 刷新指定 MySQL 对象的字段元数据与 DDL。
   onRefreshMysqlObjectMetadata: (objectName: string, sourceId?: string) => Promise<{ describe: ObjectDescribe; ddl: ObjectDdl }>;
-  // 对象列表展示模式：`list` 为原列表，`tree` 为树形展开字段。
+  // 对象列表展示模式（保留兼容入参）。
   objectListMode?: "list" | "tree";
   // 当前激活工作区对应的树定位目标。
   activeWorkspaceTreeTarget?: { kind: "data" | "console"; sourceId: string; objectName?: string } | null;
 };
 
-// 左侧栏：数据源选择与对象列表。
+type QuerySourceTreeActions = {
+  refreshFocusedSource: () => Promise<void>;
+  collapseAllSources: () => void;
+  getFocusedSourceId: () => string;
+  locateNodeByTarget: (target: { sourceId: string; objectName?: string }) => Promise<void>;
+  searchFocusedSourceObjects: (keyword: string) => Promise<QuerySourceObjectSearchResult[]>;
+  openObjectByTarget: (target: { sourceId: string; objectName: string }) => Promise<void>;
+};
+
+// 左侧栏：紧凑工具栏 + 统一多数据源树 + JetBrains Speed Search 浮动搜索。
 export function QuerySidebar({
   sources,
   selectedSourceId,
@@ -52,68 +63,71 @@ export function QuerySidebar({
   activeTabObjectName,
   onOpenObject,
   onNotQueryableObjectClick,
-  onRefreshMysqlObjectMetadata
+  onRefreshMysqlObjectMetadata,
+  activeWorkspaceTreeTarget
 }: QuerySidebarProps) {
-  type QuerySourceTreeActions = {
-    refreshFocusedSource: () => Promise<void>;
-    getFocusedSourceId: () => string;
-    locateNodeByTarget: (target: { sourceId: string; objectName?: string }) => Promise<void>;
-    searchFocusedSourceObjects: (keyword: string) => Promise<QuerySourceObjectSearchResult[]>;
-    openObjectByTarget: (target: { sourceId: string; objectName: string }) => Promise<void>;
-  };
-
-  // 左侧树动作句柄：由树组件回传“刷新聚焦数据源/读取聚焦源”能力。
+  // 左侧树动作句柄：由树组件回传刷新、折叠、定位与对象检索能力。
   const treeActionsRef = useRef<QuerySourceTreeActions | null>(null);
-  // 左侧搜索关键字：仅作用于当前聚焦数据源。
+  // 浮动 Speed Search 是否展开（平时隐藏不占垂直空间）。
+  const [speedSearchOpen, setSpeedSearchOpen] = useState(false);
+  // 浮动搜索关键字（同时筛选数据源与当前聚焦数据源下的对象/表）。
   const [searchKeyword, setSearchKeyword] = useState("");
-  // 左侧搜索结果：展示当前聚焦数据源下的命中对象/表。
+  // 聚焦数据源下的对象/表检索结果。
   const [searchResults, setSearchResults] = useState<QuerySourceObjectSearchResult[]>([]);
-  // 左侧搜索加载态：首次搜索未缓存 source 时展示。
+  // 异步对象检索加载态。
   const [searchLoading, setSearchLoading] = useState(false);
-  // 左树当前聚焦数据源：由树组件实时回传，避免搜索范围依赖滞后 getter。
+  // 左树当前聚焦数据源：由树组件实时回传。
   const [treeFocusedSourceId, setTreeFocusedSourceId] = useState("");
-  // 搜索请求序号：仅允许最后一轮搜索写回结果，避免旧请求覆盖新关键字或新数据源。
+  // 搜索请求序号：仅允许最后一轮结果回写。
   const searchRequestSeqRef = useRef(0);
-  // 当前聚焦数据源 ID：左树已就绪时优先使用树内焦点，否则回退到页面选中源。
+  // 当前聚焦数据源 ID。
   const focusedSourceId = treeFocusedSourceId || selectedSourceId;
-  // 当前聚焦数据源信息：用于搜索范围提示和结果打开时兜底。
+  // 当前聚焦数据源信息。
   const focusedSource = useMemo(
     () => sources.find((source) => source.id === focusedSourceId) || null,
     [focusedSourceId, sources]
   );
 
-  // 接收左树动作句柄：使用 ref 承接，避免内部回调身份变化触发整块侧边栏反复重渲染。
-  function handleTreeReady(actions: QuerySourceTreeActions) {
+  // 接收左树动作句柄。
+  const handleTreeReady = useCallback((actions: QuerySourceTreeActions) => {
     treeActionsRef.current = actions;
-  }
+  }, []);
 
-  // 根据关键字搜索当前聚焦数据源：复用左树缓存并带轻量延迟，避免输入时抖动。
+  // 打开浮动 Speed Search（支持从树内直接打字传入首字符）。
+  const handleTypeToSearch = useCallback((initialChar: string) => {
+    setSpeedSearchOpen(true);
+    setSearchKeyword((prev) => `${prev}${initialChar}`);
+  }, []);
+
+  // 关闭浮动 Speed Search 并清空状态。
+  const handleCloseSpeedSearch = useCallback(() => {
+    searchRequestSeqRef.current += 1;
+    setSpeedSearchOpen(false);
+    setSearchKeyword("");
+    setSearchResults([]);
+    setSearchLoading(false);
+  }, []);
+
+  // 延迟检索当前聚焦数据源下的对象/表（同时本地数据源列表过滤在 Speed Search 内实时执行）。
   useEffect(() => {
     const normalizedKeyword = searchKeyword.trim();
-    if (!normalizedKeyword) {
-      searchRequestSeqRef.current += 1; // 行内注释：清空关键字时主动使历史请求失效，避免延迟结果回写。
+    if (!speedSearchOpen || !normalizedKeyword) {
+      searchRequestSeqRef.current += 1;
       setSearchResults([]);
       setSearchLoading(false);
       return;
     }
 
     const normalizedFocusedSourceId = String(focusedSourceId || "").trim();
-    if (!normalizedFocusedSourceId) {
-      searchRequestSeqRef.current += 1; // 行内注释：当前没有可搜索的数据源时，终止本轮搜索并使旧请求失效。
+    const currentTreeActions = treeActionsRef.current;
+    if (!normalizedFocusedSourceId || !currentTreeActions) {
       setSearchResults([]);
       setSearchLoading(false);
       return;
     }
 
-    const currentTreeActions = treeActionsRef.current;
-    if (!currentTreeActions) {
-      setSearchLoading(false); // 行内注释：树动作句柄未就绪时不能视为“正在搜索”，否则 loading 会卡住。
-      return;
-    }
-
-    const currentSearchRequestSeq = searchRequestSeqRef.current + 1;
-    searchRequestSeqRef.current = currentSearchRequestSeq;
-    setSearchResults([]);
+    const currentSeq = searchRequestSeqRef.current + 1;
+    searchRequestSeqRef.current = currentSeq;
     setSearchLoading(true);
 
     let cancelled = false;
@@ -121,66 +135,156 @@ export function QuerySidebar({
       void (async () => {
         try {
           const results = await currentTreeActions.searchFocusedSourceObjects(normalizedKeyword);
-          if (cancelled || searchRequestSeqRef.current !== currentSearchRequestSeq) return;
+          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
           setSearchResults(results);
-        } catch (_error) {
-          if (cancelled || searchRequestSeqRef.current !== currentSearchRequestSeq) return;
+        } catch {
+          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
           setSearchResults([]);
         } finally {
-          if (cancelled || searchRequestSeqRef.current !== currentSearchRequestSeq) return;
+          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
           setSearchLoading(false);
         }
       })();
-    }, 180);
+    }, 160);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [focusedSourceId, searchKeyword]);
+  }, [focusedSourceId, searchKeyword, speedSearchOpen]);
 
-  // 点击搜索结果：优先复用左树能力完成定位和打开，保持左右区域状态一致。
-  function handleSelectSearchResult(item: QuerySourceObjectSearchResult) {
-    void (async () => {
-      setSearchKeyword("");
-      setSearchResults([]);
-      if (treeActionsRef.current) {
-        await treeActionsRef.current.openObjectByTarget({
-          sourceId: item.sourceId,
-          objectName: item.objectName
-        });
-        return;
-      }
+  // 选中 Speed Search 中的某个数据源：定位并聚焦到该数据源节点。
+  const handleSelectSearchSource = useCallback((source: SalesforceSource) => {
+    if (!treeActionsRef.current) return;
+    void treeActionsRef.current.locateNodeByTarget({ sourceId: source.id });
+  }, []);
 
-      const fallbackSource = sources.find((source) => source.id === item.sourceId) || focusedSource;
-      if (!fallbackSource) return;
-      onOpenObject({
-        name: item.objectName,
-        label: item.label,
-        comment: item.secondaryText,
-        queryable: item.queryable,
-        createable: false,
-        updateable: false,
-        deletable: false
-      }, fallbackSource);
-    })();
-  }
+  // 选中 Speed Search 中的某个对象/表：定位左树并打开工作区 Tab。
+  const handleSelectSearchObject = useCallback(
+    (item: QuerySourceObjectSearchResult) => {
+      void (async () => {
+        if (treeActionsRef.current) {
+          await treeActionsRef.current.openObjectByTarget({
+            sourceId: item.sourceId,
+            objectName: item.objectName
+          });
+          return;
+        }
+        const fallbackSource = sources.find((source) => source.id === item.sourceId) || focusedSource;
+        if (!fallbackSource) return;
+        onOpenObject(
+          {
+            name: item.objectName,
+            label: item.label,
+            comment: item.secondaryText,
+            queryable: item.queryable,
+            createable: false,
+            updateable: false,
+            deletable: false
+          },
+          fallbackSource
+        );
+      })();
+    },
+    [focusedSource, onOpenObject, sources]
+  );
 
   return (
-    <>
-      {/* 左侧快速搜索：针对当前聚焦数据源检索 Object/表。 */}
-      <QuerySidebarSearch
-        keyword={searchKeyword}
-        loading={searchLoading}
-        focusedSourceName={focusedSource?.name || ""}
-        focusedSourceType={String(focusedSource?.sourceType || "salesforce")}
-        results={searchResults}
-        onKeywordChange={setSearchKeyword}
-        onSelectResult={handleSelectSearchResult}
-      />
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 紧凑树顶栏工具栏：移除常驻大搜索框，提供主流数据库客户端高频快捷动作。 */}
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-base-300/70 px-2.5">
+        {/* 左侧标题与连接总数。 */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="text-[11px] font-semibold tracking-wide text-base-content/75">数据源</span>
+          <span className="rounded-full bg-base-200 px-1.5 py-[1px] text-[10px] font-medium text-base-content/55">
+            {sources.length}
+          </span>
+        </div>
 
-      {/* 统一树区域：直接展示全部数据源与类型化子节点。 */}
-      <div className="min-h-0 flex-1 pb-2 pt-1">
+        {/* 右侧图标工具栏：新建 / 定位当前 / 刷新 / 全部折叠 / 搜索。 */}
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral/65 transition-colors hover:bg-base-200 hover:text-primary"
+            title="新建连接"
+            aria-label="新建连接"
+            onClick={() => emitOpenSourceModal("create")}
+          >
+            <Plus size={14} />
+          </button>
+          <button
+            type="button"
+            disabled={!activeWorkspaceTreeTarget?.sourceId}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral/65 transition-colors hover:bg-base-200 hover:text-neutral disabled:opacity-35 disabled:hover:bg-transparent"
+            title="定位当前打开的对象"
+            aria-label="定位当前打开的对象"
+            onClick={() => {
+              if (!activeWorkspaceTreeTarget?.sourceId) return;
+              void treeActionsRef.current?.locateNodeByTarget({
+                sourceId: activeWorkspaceTreeTarget.sourceId,
+                objectName: activeWorkspaceTreeTarget.objectName
+              });
+            }}
+          >
+            <Crosshair size={13} />
+          </button>
+          <button
+            type="button"
+            disabled={!focusedSourceId}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral/65 transition-colors hover:bg-base-200 hover:text-neutral disabled:opacity-35 disabled:hover:bg-transparent"
+            title="刷新当前数据源 (F5)"
+            aria-label="刷新当前数据源"
+            onClick={() => void treeActionsRef.current?.refreshFocusedSource()}
+          >
+            <RefreshCw size={12.5} />
+          </button>
+          <button
+            type="button"
+            disabled={sources.length === 0}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral/65 transition-colors hover:bg-base-200 hover:text-neutral disabled:opacity-35 disabled:hover:bg-transparent"
+            title="全部折叠"
+            aria-label="全部折叠"
+            onClick={() => treeActionsRef.current?.collapseAllSources()}
+          >
+            <FoldVertical size={13} />
+          </button>
+          <button
+            type="button"
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+              speedSearchOpen
+                ? "bg-primary/10 text-primary"
+                : "text-neutral/65 hover:bg-base-200 hover:text-neutral"
+            }`}
+            title="快速搜索（也可直接在树上打字）"
+            aria-label="快速搜索"
+            onClick={() => {
+              if (speedSearchOpen) {
+                handleCloseSpeedSearch();
+              } else {
+                setSpeedSearchOpen(true);
+              }
+            }}
+          >
+            <Search size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* 统一树区域 + 无焦点呼出的浮动 Speed Search。 */}
+      <div className="relative min-h-0 flex-1 pb-2 pt-1">
+        <QueryTreeSpeedSearch
+          open={speedSearchOpen}
+          keyword={searchKeyword}
+          loading={searchLoading}
+          sources={sources}
+          focusedSourceName={focusedSource?.name || ""}
+          objectResults={searchResults}
+          onKeywordChange={setSearchKeyword}
+          onClose={handleCloseSpeedSearch}
+          onSelectSource={handleSelectSearchSource}
+          onSelectObject={handleSelectSearchObject}
+        />
+
         <QuerySourceTree
           sources={sources}
           selectedSourceId={selectedSourceId}
@@ -197,9 +301,10 @@ export function QuerySidebar({
           }}
           onNotQueryableObjectClick={onNotQueryableObjectClick}
           onFocusedSourceChange={setTreeFocusedSourceId}
+          onTypeToSearch={handleTypeToSearch}
           onReady={handleTreeReady}
         />
       </div>
-    </>
+    </div>
   );
 }

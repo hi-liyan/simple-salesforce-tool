@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { api } from "../../../../api";
 import { openContextMenu } from "../../../../components/context-menu";
 import { getDataSourceDriver } from "../../../../drivers/registry";
 import type { BackupScope, SalesforceObject, SalesforceSource, VirtualView } from "../../../../types";
 import { useSourceTreeState, type QueryTreeRenderNode } from "../hooks/useSourceTreeState.ts";
-import { buildSourceSurfacePalette, getSourceColor } from "../logic/sourceColor.ts";
+import { getSourceColor } from "../logic/sourceColor.ts";
 import type { QuerySourceObjectSearchResult } from "../logic/sourceObjectSearch.ts";
 import { buildSourceTreeContextMenuEntries } from "../logic/sourceTreeContextMenu.ts";
 import { emitDeleteSourceRequest, emitOpenSourceModal } from "../../../source-manager/sourceModalEvents.ts";
@@ -43,9 +43,12 @@ type QuerySourceTreeProps = {
   onNotQueryableObjectClick?: (item: SalesforceObject) => void;
   // 当前聚焦数据源变化：供上层侧边栏实时同步搜索范围与动作上下文。
   onFocusedSourceChange?: (sourceId: string) => void;
+  // 树容器内直接打字时回调：用于无焦点唤起浮动 Speed Search。
+  onTypeToSearch?: (initialChar: string) => void;
   // 对外暴露树操作能力。
   onReady?: (actions: {
     refreshFocusedSource: () => Promise<void>;
+    collapseAllSources: () => void;
     getFocusedSourceId: () => string;
     locateNodeByTarget: (target: { sourceId: string; objectName?: string }) => Promise<void>;
     searchFocusedSourceObjects: (keyword: string) => Promise<QuerySourceObjectSearchResult[]>;
@@ -57,36 +60,56 @@ type QuerySourceTreeBranchProps = {
   nodes: QueryTreeRenderNode[];
   level: number;
   expandedNodeIdSet: ReadonlySet<string>;
-  sourceSurfaceBackgroundById: Record<string, string>;
+  sourceAccentColorById: Record<string, string>;
   treeState: ReturnType<typeof useSourceTreeState>["treeState"];
   activeTabObjectName: string;
   onNodeClick: ReturnType<typeof useSourceTreeState>["onNodeClick"];
   onNodeDoubleClick: (node: QueryTreeRenderNode) => void | Promise<void>;
   onToggleNode: (node: QueryTreeRenderNode) => void | Promise<void>;
   onNodeContextMenu?: (event: ReactMouseEvent<HTMLDivElement>, node: QueryTreeRenderNode) => void;
+  onQuickOpenConsole?: (sourceId: string) => void;
+  onQuickRefreshSource?: (sourceId: string) => void;
   getObjectTooltip?: (node: QueryTreeRenderNode) => string;
   registerNodeElement: (nodeId: string, element: HTMLDivElement | null) => void;
 };
+
+// 扁平化当前所有可见节点，供键盘方向键导航使用。
+function flattenVisibleTreeNodes(
+  nodes: QueryTreeRenderNode[],
+  expandedNodeIdSet: ReadonlySet<string>,
+  parentId: string | null = null,
+  acc: Array<{ node: QueryTreeRenderNode; parentId: string | null }> = []
+): Array<{ node: QueryTreeRenderNode; parentId: string | null }> {
+  for (const node of nodes) {
+    acc.push({ node, parentId });
+    if (expandedNodeIdSet.has(node.id) && node.children && node.children.length > 0) {
+      flattenVisibleTreeNodes(node.children, expandedNodeIdSet, node.id, acc);
+    }
+  }
+  return acc;
+}
 
 // 递归树分支。
 function QuerySourceTreeBranch({
   nodes,
   level,
   expandedNodeIdSet,
-  sourceSurfaceBackgroundById,
+  sourceAccentColorById,
   treeState,
   activeTabObjectName,
   onNodeClick,
   onNodeDoubleClick,
   onToggleNode,
   onNodeContextMenu,
+  onQuickOpenConsole,
+  onQuickRefreshSource,
   getObjectTooltip,
   registerNodeElement
 }: QuerySourceTreeBranchProps) {
   return (
     <>
       {nodes.map((node) => {
-        const rowBackgroundColor = sourceSurfaceBackgroundById[node.sourceId] || "";
+        const sourceAccentColor = sourceAccentColorById[node.sourceId] || "";
         const isOpen = expandedNodeIdSet.has(node.id);
         const childNodes = node.children || [];
 
@@ -96,13 +119,15 @@ function QuerySourceTreeBranch({
               node={node}
               level={level}
               isOpen={isOpen}
-              rowBackgroundColor={rowBackgroundColor}
+              sourceAccentColor={sourceAccentColor}
               treeState={treeState}
               activeTabObjectName={activeTabObjectName}
               onNodeClick={onNodeClick}
               onNodeDoubleClick={onNodeDoubleClick}
               onToggleNode={onToggleNode}
               onNodeContextMenu={onNodeContextMenu}
+              onQuickOpenConsole={onQuickOpenConsole}
+              onQuickRefreshSource={onQuickRefreshSource}
               getObjectTooltip={getObjectTooltip}
               registerNodeElement={registerNodeElement}
             />
@@ -112,13 +137,15 @@ function QuerySourceTreeBranch({
                 nodes={childNodes}
                 level={level + 1}
                 expandedNodeIdSet={expandedNodeIdSet}
-                sourceSurfaceBackgroundById={sourceSurfaceBackgroundById}
+                sourceAccentColorById={sourceAccentColorById}
                 treeState={treeState}
                 activeTabObjectName={activeTabObjectName}
                 onNodeClick={onNodeClick}
                 onNodeDoubleClick={onNodeDoubleClick}
                 onToggleNode={onToggleNode}
                 onNodeContextMenu={onNodeContextMenu}
+                onQuickOpenConsole={onQuickOpenConsole}
+                onQuickRefreshSource={onQuickRefreshSource}
                 getObjectTooltip={getObjectTooltip}
                 registerNodeElement={registerNodeElement}
               />
@@ -145,18 +172,19 @@ export function QuerySourceTree({
   onRefreshSourceWorkspace,
   onNotQueryableObjectClick,
   onFocusedSourceChange,
+  onTypeToSearch,
   onReady
 }: QuerySourceTreeProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nodeElementMapRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [pendingScrollNodeId, setPendingScrollNodeId] = useState("");
 
-  const sourceSurfaceBackgroundById = useMemo(
+  // 提取数据源自定义强调色（用于左侧 3px 细色条，避免整行铺底干扰错误态）。
+  const sourceAccentColorById = useMemo(
     () =>
       sources.reduce<Record<string, string>>((acc, source) => {
         const sourceColor = getSourceColor(source);
-        const surfacePalette = buildSourceSurfacePalette(sourceColor);
-        acc[source.id] = surfacePalette?.backgroundColor || "";
+        acc[source.id] = sourceColor || "";
         return acc;
       }, {}),
     [sources]
@@ -271,6 +299,141 @@ export function QuerySourceTree({
     [locateTreeNodeByTarget]
   );
 
+  // 一键折叠全部数据源及其已展开子节点。
+  const collapseAllSources = useCallback(() => {
+    for (const source of sources) {
+      collapseSourceNodes(source.id);
+    }
+  }, [collapseSourceNodes, sources]);
+
+  // Hover 快捷动作：打开指定数据源的查询控制台。
+  const handleQuickOpenConsole = useCallback(
+    (sourceId: string) => {
+      const targetSource = sourceMap.get(sourceId);
+      if (!targetSource) return;
+      onOpenConsole?.(targetSource);
+    },
+    [onOpenConsole, sourceMap]
+  );
+
+  // Hover 快捷动作：刷新指定数据源结构。
+  const handleQuickRefreshSource = useCallback(
+    (sourceId: string) => {
+      const targetSource = sourceMap.get(sourceId);
+      if (!targetSource) return;
+      void (async () => {
+        try {
+          await refreshSourceById(sourceId);
+          if (onRefreshSourceWorkspace) {
+            await onRefreshSourceWorkspace(sourceId);
+          }
+          onNotify?.(`已刷新数据源 ${targetSource.name}`, "success");
+        } catch (error) {
+          onNotify?.(`刷新数据源失败：${String(error)}`, "error");
+        }
+      })();
+    },
+    [onNotify, onRefreshSourceWorkspace, refreshSourceById, sourceMap]
+  );
+
+  // 树容器键盘导航 + Speed Search（直接打字即触发搜索）。
+  const handleTreeKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      // 忽略输入框/文本域内的按键，避免干扰弹窗输入。
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      // F5 刷新当前聚焦数据源。
+      if (event.key === "F5") {
+        event.preventDefault();
+        void refreshFocusedSource();
+        return;
+      }
+
+      // 直接打字即搜索（单字符可打印键且无修饰键）。
+      if (
+        onTypeToSearch
+        && !event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+        && event.key.length === 1
+        && event.key.trim().length > 0
+      ) {
+        event.preventDefault();
+        onTypeToSearch(event.key); // 行内注释：无焦点唤起浮动 Speed Search 并填入首字符。
+        return;
+      }
+
+      const visibleEntries = flattenVisibleTreeNodes(treeData, expandedNodeIdSet);
+      if (visibleEntries.length === 0) return;
+
+      const currentIndex = visibleEntries.findIndex((entry) => entry.node.id === treeState.selectedNodeId);
+      const currentEntry = currentIndex >= 0 ? visibleEntries[currentIndex] : null;
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextEntry = visibleEntries[Math.min(visibleEntries.length - 1, currentIndex + 1)];
+        onNodeClick(nextEntry.node);
+        setPendingScrollNodeId(nextEntry.node.id);
+        return;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevIndex = currentIndex <= 0 ? 0 : currentIndex - 1;
+        const prevEntry = visibleEntries[prevIndex];
+        onNodeClick(prevEntry.node);
+        setPendingScrollNodeId(prevEntry.node.id);
+        return;
+      }
+
+      if (event.key === "ArrowRight" && currentEntry) {
+        event.preventDefault();
+        if (currentEntry.node.expandable && !expandedNodeIdSet.has(currentEntry.node.id)) {
+          void onToggleNode(currentEntry.node);
+          return;
+        }
+        const nextEntry = visibleEntries[currentIndex + 1];
+        if (nextEntry && nextEntry.parentId === currentEntry.node.id) {
+          onNodeClick(nextEntry.node);
+          setPendingScrollNodeId(nextEntry.node.id);
+        }
+        return;
+      }
+
+      if (event.key === "ArrowLeft" && currentEntry) {
+        event.preventDefault();
+        if (currentEntry.node.expandable && expandedNodeIdSet.has(currentEntry.node.id)) {
+          void onToggleNode(currentEntry.node);
+          return;
+        }
+        if (currentEntry.parentId) {
+          const parentEntry = visibleEntries.find((entry) => entry.node.id === currentEntry.parentId);
+          if (parentEntry) {
+            onNodeClick(parentEntry.node);
+            setPendingScrollNodeId(parentEntry.node.id);
+          }
+        }
+        return;
+      }
+
+      if (event.key === "Enter" && currentEntry) {
+        event.preventDefault();
+        void onNodeDoubleClick(currentEntry.node);
+      }
+    },
+    [
+      expandedNodeIdSet,
+      onNodeClick,
+      onNodeDoubleClick,
+      onToggleNode,
+      onTypeToSearch,
+      refreshFocusedSource,
+      treeData,
+      treeState.selectedNodeId
+    ]
+  );
+
   useEffect(() => {
     onReady?.({
       refreshFocusedSource: async () => {
@@ -279,12 +442,14 @@ export function QuerySourceTree({
         if (!focusedSourceId || !onRefreshSourceWorkspace) return;
         await onRefreshSourceWorkspace(focusedSourceId);
       },
+      collapseAllSources,
       getFocusedSourceId: () => treeState.focusedSourceId,
       locateNodeByTarget,
       searchFocusedSourceObjects,
       openObjectByTarget
     });
   }, [
+    collapseAllSources,
     locateNodeByTarget,
     onReady,
     onRefreshSourceWorkspace,
@@ -553,20 +718,26 @@ export function QuerySourceTree({
   }
 
   return (
-    <div className="h-full w-full overflow-hidden bg-white">
+    <div
+      className="h-full w-full overflow-hidden bg-white outline-none"
+      tabIndex={0}
+      onKeyDown={handleTreeKeyDown}
+    >
       <div ref={containerRef} className="h-full w-full overflow-auto">
-        <div className="min-h-full min-w-full w-max py-2">
+        <div className="min-h-full w-full min-w-0 py-1.5">
           <QuerySourceTreeBranch
             nodes={treeData}
             level={0}
             expandedNodeIdSet={expandedNodeIdSet}
-            sourceSurfaceBackgroundById={sourceSurfaceBackgroundById}
+            sourceAccentColorById={sourceAccentColorById}
             treeState={treeState}
             activeTabObjectName={activeTabObjectName}
             onNodeClick={onNodeClick}
             onNodeDoubleClick={onNodeDoubleClick}
             onToggleNode={onToggleNode}
             onNodeContextMenu={handleNodeContextMenu}
+            onQuickOpenConsole={handleQuickOpenConsole}
+            onQuickRefreshSource={handleQuickRefreshSource}
             getObjectTooltip={getObjectTooltip}
             registerNodeElement={registerNodeElement}
           />

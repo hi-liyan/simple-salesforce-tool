@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronRight, Folder } from "lucide-react";
+import { AlertCircle, ChevronRight, Folder, RefreshCw, TerminalSquare } from "lucide-react";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { buildObjectTabBindingKey } from "../../../../types";
@@ -7,6 +7,7 @@ import { buildTreeNodeInteractionClassName } from "../logic/sourceTreeInteractio
 import { resolveQueryTreeBadgeMeta, resolveQueryTreeVisualKind } from "../logic/queryTreeVisuals.ts";
 import type { QueryTreeRenderNode } from "../hooks/useSourceTreeState.ts";
 import type { SourceTreeState } from "../types/tree.ts";
+import { splitSourceDisplayLabel } from "./QueryTreeSpeedSearch.tsx";
 
 type QuerySourceTreeNodeProps = {
   // 当前树节点。
@@ -15,8 +16,8 @@ type QuerySourceTreeNodeProps = {
   level: number;
   // 当前节点是否处于展开态。
   isOpen: boolean;
-  // 当前节点所在来源区域背景色。
-  rowBackgroundColor: string;
+  // 当前节点所属数据源强调色（渲染左侧 3px 细色条，避免大面积底色干扰状态语义）。
+  sourceAccentColor: string;
   // 左树纯状态：用于渲染聚焦、刷新和错误态。
   treeState: SourceTreeState;
   // 当前激活对象 Tab 身份。
@@ -29,18 +30,22 @@ type QuerySourceTreeNodeProps = {
   onToggleNode: (node: QueryTreeRenderNode) => void | Promise<void>;
   // 右键任意节点。
   onNodeContextMenu?: (event: ReactMouseEvent<HTMLDivElement>, node: QueryTreeRenderNode) => void;
+  // Hover 快捷动作：在数据源上新建查询。
+  onQuickOpenConsole?: (sourceId: string) => void;
+  // Hover 快捷动作：刷新数据源。
+  onQuickRefreshSource?: (sourceId: string) => void;
   // 解析 Object 节点 tooltip。
   getObjectTooltip?: (node: QueryTreeRenderNode) => string;
   // 注册节点 DOM：供父组件执行滚动定位。
   registerNodeElement?: (nodeId: string, element: HTMLDivElement | null) => void;
 };
 
-// 文字小徽标：把树节点前缀收敛成紧凑的字母标签，避免大量图形图标造成视觉噪音。
+// 文字小徽标：把树节点前缀收敛成紧凑清晰的字母标签。
 function QueryTreeBadge({ text, tone }: { text: string; tone: "neutral" | "blue" | "green" | "amber" | "orange" | "gray" | "muted" }) {
   const toneClassMap = {
-    neutral: "border-base-300 bg-base-200 text-base-content/60",
+    neutral: "border-base-300 bg-base-200 text-base-content/65",
     blue: "border-sky-200 bg-sky-50 text-sky-700",
-    green: "border-lime-200 bg-lime-50 text-lime-700",
+    green: "border-lime-300/80 bg-lime-50 text-lime-700",
     amber: "border-amber-200 bg-amber-50 text-amber-700",
     orange: "border-orange-200 bg-orange-50 text-orange-700",
     gray: "border-slate-200 bg-slate-100 text-slate-500",
@@ -49,7 +54,7 @@ function QueryTreeBadge({ text, tone }: { text: string; tone: "neutral" | "blue"
 
   return (
     <span
-      className={`inline-flex h-[15px] min-w-[15px] items-center justify-center rounded border px-[3px] font-mono text-[8px] font-semibold leading-[1] ${toneClassMap[tone]}`}
+      className={`inline-flex h-[17px] min-w-[18px] items-center justify-center rounded border px-[3px] font-mono text-[9px] font-semibold leading-[1] ${toneClassMap[tone]}`}
       aria-hidden="true"
     >
       {text}
@@ -79,6 +84,8 @@ function areQuerySourceTreeNodePropsEqual(prevProps: QuerySourceTreeNodeProps, n
   const nextSourceAuthPending = Boolean(nextProps.treeState.sourceAuthPendingById[nextSourceId]);
   const prevSourceError = prevProps.treeState.sourceErrorById[prevSourceId] || "";
   const nextSourceError = nextProps.treeState.sourceErrorById[nextSourceId] || "";
+  const prevSourceLoaded = Array.isArray(prevProps.treeState.sourceObjectsById[prevSourceId]);
+  const nextSourceLoaded = Array.isArray(nextProps.treeState.sourceObjectsById[nextSourceId]);
   const prevObjKey = prevNode.kind === "object" ? `${prevNode.sourceId}:${prevNode.objectName}` : "";
   const nextObjKey = nextNode.kind === "object" ? `${nextNode.sourceId}:${nextNode.objectName}` : "";
   const prevObjLoading = prevObjKey ? Boolean(prevProps.treeState.objectFieldsLoadingByKey[prevObjKey]) : false;
@@ -94,17 +101,20 @@ function areQuerySourceTreeNodePropsEqual(prevProps: QuerySourceTreeNodeProps, n
     prevNode === nextNode
     && prevProps.level === nextProps.level
     && prevProps.isOpen === nextProps.isOpen
-    && prevProps.rowBackgroundColor === nextProps.rowBackgroundColor
+    && prevProps.sourceAccentColor === nextProps.sourceAccentColor
     && prevProps.onNodeClick === nextProps.onNodeClick
     && prevProps.onNodeDoubleClick === nextProps.onNodeDoubleClick
     && prevProps.onToggleNode === nextProps.onToggleNode
     && prevProps.onNodeContextMenu === nextProps.onNodeContextMenu
+    && prevProps.onQuickOpenConsole === nextProps.onQuickOpenConsole
+    && prevProps.onQuickRefreshSource === nextProps.onQuickRefreshSource
     && prevProps.getObjectTooltip === nextProps.getObjectTooltip
     && prevProps.registerNodeElement === nextProps.registerNodeElement
     && prevIsSelectedNode === nextIsSelectedNode
     && prevIsFocusedSource === nextIsFocusedSource
     && prevIsActiveObject === nextIsActiveObject
     && prevSourceLoading === nextSourceLoading
+    && prevSourceLoaded === nextSourceLoaded
     && prevObjLoading === nextObjLoading
     && prevGroupLoading === nextGroupLoading
     && prevGroupError === nextGroupError
@@ -113,18 +123,20 @@ function areQuerySourceTreeNodePropsEqual(prevProps: QuerySourceTreeNodeProps, n
   );
 }
 
-// 左侧树节点渲染器：使用受控 DOM 树渲染，保留当前视觉与交互语义。
+// 左侧树节点渲染器：使用受控 DOM 树渲染，主副信息分离、左侧 3px 细色条、Hover 快捷动作与连接状态点。
 function QuerySourceTreeNodeComponent({
   node,
   level,
   isOpen,
-  rowBackgroundColor,
+  sourceAccentColor,
   treeState,
   activeTabObjectName,
   onNodeClick,
   onNodeDoubleClick,
   onToggleNode,
   onNodeContextMenu,
+  onQuickOpenConsole,
+  onQuickRefreshSource,
   getObjectTooltip,
   registerNodeElement
 }: QuerySourceTreeNodeProps) {
@@ -157,26 +169,39 @@ function QuerySourceTreeNodeComponent({
   const objectFieldsLoading = isObjectNode && Boolean(treeState.objectFieldsLoadingByKey[`${data.sourceId}:${data.objectName}`]);
   const sourceAuthPending = Boolean(treeState.sourceAuthPendingById[sourceId]);
   const sourceError = treeState.sourceErrorById[sourceId] || "";
+  const sourceLoaded = Array.isArray(treeState.sourceObjectsById[sourceId]);
   const sourceErrorPresentation = buildQuerySourceErrorPresentation(sourceError);
   const sourceHasVisibleError = isSourceNode && !sourceLoading && Boolean(sourceError);
   const visualKind = resolveQueryTreeVisualKind(data);
   const badgeMeta = resolveQueryTreeBadgeMeta(visualKind);
   const showFolderIcon = data.kind === "group" || isObjectFolderNode;
   const folderIconClassName = visualKind === "group-views" ? "text-violet-400" : "text-primary/75";
-  // Object 节点 tooltip：恢复旧版“鼠标经过显示对象元数据”的能力。
-  const objectTooltip = isObjectNode ? getObjectTooltip?.(data) || "" : "";
-  // 节点行最小内容宽度：让超长名称真实撑开，交给父容器显示底部横向滚动条。
-  const rowMinContentWidthClassName = isSourceNode && sourceAuthPending ? "min-w-[320px]" : "min-w-full";
+  // 数据源节点主副信息拆分：主行显示连接名，副文案弱化展示账号或实例信息。
+  const sourceLabelParts = isSourceNode ? splitSourceDisplayLabel(data.label) : null;
+  // Object 节点 tooltip 或数据源完整名称 tooltip。
+  const objectTooltip = isObjectNode
+    ? getObjectTooltip?.(data) || ""
+    : isSourceNode
+      ? data.label
+      : "";
 
   return (
-    // 节点外层：独立承接滚动定位 ref，并在同一数据源区域内维持连续背景色。
+    // 节点外层：独立承接滚动定位 ref，并在数据源节点左侧绘制 3px 细彩色竖条。
     <div
       ref={(element) => {
         registerNodeElement?.(data.id, element);
       }}
-      className="min-w-full"
-      style={{ backgroundColor: rowBackgroundColor || undefined }}
+      className="relative min-w-full"
     >
+      {/* 左侧 3px 来源强调色条：仅在配置了自定义来源色时显示，避免整行红底被误判为报错。 */}
+      {isSourceNode && sourceAccentColor ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] w-[3px] rounded-r-full"
+          style={{ backgroundColor: sourceAccentColor }}
+        />
+      ) : null}
+
       {/* 行容器：按层级缩进，并统一承接单击、双击与右键菜单。 */}
       <div
         style={{ paddingLeft: level * 18 }}
@@ -198,8 +223,12 @@ function QuerySourceTreeNodeComponent({
           onNodeContextMenu(event, data);
         }}
       >
-        {/* 节点主体：统一收紧箭头、图标、文字的间距，避免当前树看起来松散又凌乱。 */}
-        <div className={`flex min-h-[30px] w-max items-center gap-1.5 px-2 py-[3px] text-[12px] ${rowMinContentWidthClassName}`}>
+        {/* 节点主体：数据源节点采用 w-full + truncate 防止长邮箱撑爆或硬截断；子节点保持内容宽便于横向滚动。 */}
+        <div
+          className={`flex min-h-[30px] items-center gap-1.5 px-2 py-[3px] text-[12px] ${
+            isSourceNode ? "w-full min-w-0 pr-1.5" : "w-max min-w-full"
+          }`}
+        >
           {/* 展开箭头：减弱存在感，只负责树结构层级提示。 */}
           <button
             type="button"
@@ -273,14 +302,32 @@ function QuerySourceTreeNodeComponent({
             </span>
           )}
 
-          {/* 名称主体：错误时切换为红色，字段/键/索引节点使用更紧凑的等宽/辅助样式。 */}
-          <span
-            className={`whitespace-nowrap leading-[1.35] ${isFocusedSource ? "font-semibold" : ""} ${
-              sourceHasVisibleError ? "text-error" : isMetaLeafNode ? "text-[11px] text-neutral/85" : ""
-            }`}
-          >
-            {isColumnNode ? data.columnName : data.label}
-          </span>
+          {/* 名称主体：数据源节点执行主副信息分离与 truncate 省略号；子节点保持紧凑单行展示。 */}
+          {isSourceNode && sourceLabelParts ? (
+            <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+              <span
+                className={`shrink-0 truncate leading-[1.35] ${
+                  isFocusedSource ? "font-semibold" : "font-medium"
+                } ${sourceHasVisibleError ? "text-error" : "text-base-content"}`}
+                style={{ maxWidth: sourceLabelParts.secondary ? "65%" : "100%" }}
+              >
+                {sourceLabelParts.primary}
+              </span>
+              {sourceLabelParts.secondary ? (
+                <span className="min-w-0 flex-1 truncate text-[11px] leading-[1.35] text-base-content/45">
+                  {sourceLabelParts.secondary}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <span
+              className={`whitespace-nowrap leading-[1.35] ${
+                isMetaLeafNode ? "text-[11px] text-neutral/85" : ""
+              }`}
+            >
+              {isColumnNode ? data.columnName : data.label}
+            </span>
+          )}
           {/* 表/对象注释：存在非空 comment 时以弱化辅助样式紧跟在表名右侧展示。 */}
           {isObjectNode && data.comment && (
             <span className="whitespace-nowrap text-[11px] text-base-content/45">{data.comment}</span>
@@ -335,6 +382,61 @@ function QuerySourceTreeNodeComponent({
               认证中
             </span>
           )}
+
+          {/* 数据源右侧：Hover 时浮现轻量快捷按钮（新建查询 / 刷新），常驻连接状态圆点。 */}
+          {isSourceNode ? (
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-1">
+              {onQuickOpenConsole ? (
+                <button
+                  type="button"
+                  className="hidden h-5 w-5 items-center justify-center rounded text-neutral/55 transition-colors hover:bg-base-300/60 hover:text-primary group-hover:flex"
+                  title="新建查询"
+                  aria-label="新建查询"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onQuickOpenConsole(sourceId);
+                  }}
+                >
+                  <TerminalSquare size={12} />
+                </button>
+              ) : null}
+              {onQuickRefreshSource ? (
+                <button
+                  type="button"
+                  className="hidden h-5 w-5 items-center justify-center rounded text-neutral/55 transition-colors hover:bg-base-300/60 hover:text-neutral group-hover:flex"
+                  title="刷新"
+                  aria-label="刷新"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onQuickRefreshSource(sourceId);
+                  }}
+                >
+                  <RefreshCw size={11} />
+                </button>
+              ) : null}
+              <span
+                aria-hidden="true"
+                title={
+                  sourceHasVisibleError
+                    ? "连接异常"
+                    : sourceAuthPending
+                      ? "认证中"
+                      : sourceLoaded
+                        ? "已连接"
+                        : "未连接"
+                }
+                className={`ml-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full group-hover:hidden ${
+                  sourceHasVisibleError
+                    ? "bg-error"
+                    : sourceAuthPending
+                      ? "bg-warning"
+                      : sourceLoaded
+                        ? "bg-success"
+                        : "bg-base-content/20"
+                }`}
+              />
+            </div>
+          ) : null}
 
           {/* 不可查询 badge：沿用旧对象列表的中性灰提示语义。 */}
           {isObjectNode && !data.queryable && (
