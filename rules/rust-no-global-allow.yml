@@ -1,0 +1,14 @@
+# 禁止在后端业务文件顶部使用 #![allow(dead_code, unused_imports)] 全局抑制警告。
+# 对应 AGENTS.md 第 10 条“代码整洁度与编译零警告规范”。
+id: rust-no-global-allow-dead-code
+language: rust
+files:
+  - src-tauri/src/**/*.rs
+rule:
+  any:
+    - pattern: "#![allow(dead_code, unused_imports)]"
+    - pattern: "#![allow(unused_imports, dead_code)]"
+    - pattern: "#![allow(dead_code)]"
+    - pattern: "#![allow(unused_imports)]"
+message: "禁止在文件顶部使用全局 #![allow(dead_code / unused_imports)] 抑制警告，请清理死代码/无用导入，或仅在确需保留的项上使用局部 #[allow(dead_code)]。"
+severity: error

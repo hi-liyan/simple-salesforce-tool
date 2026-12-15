@@ -1,36 +1,21 @@
-#![allow(dead_code, unused_imports)]
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-#[cfg(target_os = "windows")]
-use std::process::Command as StdCommand;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
-use tauri_plugin_opener::OpenerExt;
 
-use crate::ai::orchestrator::AiOrchestrator;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
 use crate::models::{
-    AiCapabilities, AiChatTurnV2Request, AiChatTurnV2Response, CliPathProbe, CliPathSettings,
-    CliPathStatus, CurrentUserContext, LlmSettings, LlmSettingsView, MutationExecutionResult,
-    MutationPreviewSqlItem, ObjectDdl, ObjectDescribe, QueryResult, RecordMutationPayload,
-    RecordSavePayload, RecordSaveWithDeletePayload, RecordUpdatePayload, SalesforceObject,
-    SalesforceSource, SaveLlmSettingsPayload, SourceSecretView, SourceUpsertPayload, SystemLogPage,
-    TerminalCommandGroup, TerminalCommandGroupUpsertPayload, TerminalCommandItem,
-    TerminalCommandReorderPayload, TerminalCommandUpsertPayload, TerminalShellSettings,
-    WorkspaceSnapshotDto,
+    MutationExecutionResult,
+    MutationPreviewSqlItem, RecordUpdatePayload,
+    SalesforceSource,
 };
-use crate::providers::{
-    preview_create_record_sql, preview_delete_record_sql, preview_save_records_with_deletes_items,
-    preview_update_record_sql, provider_for_source,
-};
-use crate::services::source_service::SourceService;
+use crate::providers::provider_for_source;
 use crate::sf_cli;
 use super::window_commands::open_url_with_system_browser;
-use crate::terminal::{self as terminal_runtime, TerminalSessionInfo, TerminalShellOption};
 
 /// 写系统日志的统一入口。
 /// 说明:日志写入失败不应影响主流程,因此这里吞掉错误。

@@ -6,8 +6,17 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:windows": "tauri build --bundles msi,nsis",
     "preview": "vite preview",
     "tauri": "tauri",
+    "lint": "oxlint src",
+    "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
+    "lint:dirs": "node scripts/check-arch-boundaries.mjs",
+    "lint:ast": "ast-grep scan --config sgconfig.yml",
+    "lint:size": "node scripts/check-file-size.mjs",
+    "lint:size:update": "node scripts/check-file-size.mjs --update",
+    "lint:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets",
+    "check": "pnpm lint && pnpm lint:arch && pnpm lint:dirs && pnpm lint:ast && pnpm lint:size && pnpm build",
     "test:datagrid-utils": "node --test --experimental-strip-types tests/dategrid/*.test.ts",
     "test:query-panel": "node --test --experimental-strip-types tests/query-panel/*.test.ts",
     "test:tools-panel": "node --test --experimental-strip-types tests/tools-panel/*.test.ts"
@@ -45,6 +54,7 @@
     "zustand": "^4.5.5"
   },
   "devDependencies": {
+    "@ast-grep/cli": "^0.51.4",
     "@tauri-apps/cli": "~2.10.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.12",
@@ -52,6 +62,9 @@
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "daisyui": "^4.12.23",
+    "dependency-cruiser": "^18.9.1",
+    "lefthook": "^2.3.2",
+    "oxlint": "^1.97.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.16",
     "typescript": "^5.6.3",

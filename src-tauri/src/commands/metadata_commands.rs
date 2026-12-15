@@ -1,36 +1,16 @@
-#![allow(dead_code, unused_imports)]
-use serde::Serialize;
-use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-#[cfg(target_os = "windows")]
-use std::process::Command as StdCommand;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use tauri::{Emitter, Manager, State};
-use tauri_plugin_opener::OpenerExt;
+use tauri::{Manager, State};
 
-use crate::ai::orchestrator::AiOrchestrator;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
 use crate::models::{
-    AiCapabilities, AiChatTurnV2Request, AiChatTurnV2Response, CliPathProbe, CliPathSettings,
-    CliPathStatus, CurrentUserContext, DatabaseCollation, DatabaseEvent, DatabaseRoutine,
-    DatabaseTrigger, DatabaseUser, LlmSettings, LlmSettingsView, MutationExecutionResult,
-    MutationPreviewSqlItem, ObjectDdl, ObjectDescribe, QueryResult, RecordMutationPayload,
-    RecordSavePayload, RecordSaveWithDeletePayload, RecordUpdatePayload, SalesforceObject,
-    SalesforceSource, SaveLlmSettingsPayload, SourceSecretView, SourceUpsertPayload, SystemLogPage,
-    TerminalCommandGroup, TerminalCommandGroupUpsertPayload, TerminalCommandItem,
-    TerminalCommandReorderPayload, TerminalCommandUpsertPayload, TerminalShellSettings,
-    VirtualView, VirtualViewUpsertPayload, WorkspaceSnapshotDto,
+    DatabaseCollation, DatabaseEvent, DatabaseRoutine,
+    DatabaseTrigger, DatabaseUser, ObjectDdl, ObjectDescribe, SalesforceObject,
+    SalesforceSource,
+    VirtualView, VirtualViewUpsertPayload,
 };
-use crate::providers::{
-    preview_create_record_sql, preview_delete_record_sql, preview_save_records_with_deletes_items,
-    preview_update_record_sql, provider_for_source,
-};
+use crate::providers::provider_for_source;
 use crate::services::source_service::SourceService;
-use crate::sf_cli;
-use crate::terminal::{self as terminal_runtime, TerminalSessionInfo, TerminalShellOption};
 use super::common::*;
 use super::window_commands::{hydrate_reference_field_child_relationship_names, load_object_describe_with_auto_refresh};
 

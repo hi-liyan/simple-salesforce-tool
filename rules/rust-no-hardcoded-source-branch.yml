@@ -1,0 +1,17 @@
+# 禁止在 commands/services/storage 中硬编码数据源类型分支。
+# 对应 AGENTS.md 第 1 条“多数据源抽象约束”。
+id: rust-no-hardcoded-source-branch
+language: rust
+files:
+  - src-tauri/src/commands/**/*.rs
+  - src-tauri/src/services/**/*.rs
+  - src-tauri/src/storage/**/*.rs
+rule:
+  any:
+    - pattern: $S.is_salesforce()
+    - pattern: $S == "mysql"
+    - pattern: $S == "salesforce"
+    - pattern: $S.source_type == "mysql"
+    - pattern: $S.source_type == "salesforce"
+message: "禁止在 commands/services/storage 层硬编码数据源分支，请通过 DataSourceDriver Trait 与 ProviderCapabilities 统一分发。"
+severity: warning

@@ -44,3 +44,14 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 [features]
 default = []
 custom-protocol = ["tauri/custom-protocol"]
+
+[lints.rust]
+# 禁止使用不安全代码，防止 AI 引入未受控的内存操作。
+unsafe_code = "forbid"
+# 提示死代码与未使用导入（逐步清理存量后可收紧为 forbid/deny）。
+dead_code = "warn"
+unused_imports = "warn"
+
+[lints.clippy]
+# 启用 clippy 默认警告组，保证基础代码质量。
+all = { level = "warn", priority = -1 }

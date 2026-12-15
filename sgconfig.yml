@@ -1,0 +1,3 @@
+# ast-grep 配置文件：将 AGENTS.md 中的架构红线转化为可执行的跨语言 AST 规则。
+ruleDirs:
+  - rules

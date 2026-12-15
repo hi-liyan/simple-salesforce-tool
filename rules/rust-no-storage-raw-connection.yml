@@ -1,0 +1,12 @@
+# 禁止外部直接调用 Storage::connection() 暴露裸连接锁。
+# 对应 AGENTS.md 第 5 条“后端 SQLite 与迁移约束”。
+id: rust-no-storage-raw-connection
+language: rust
+files:
+  - src-tauri/src/**/*.rs
+ignores:
+  - src-tauri/src/storage/**/*.rs
+rule:
+  pattern: $S.connection()
+message: "禁止在 storage 层之外暴露或直接调用裸连接锁，请收口至 storage/*_repo.rs 与 services/。"
+severity: warning

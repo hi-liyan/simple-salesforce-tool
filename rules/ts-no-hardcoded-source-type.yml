@@ -1,0 +1,18 @@
+# 禁止在通用前端组件中直接硬编码数据源类型判断。
+# 对应 AGENTS.md 第 1 条“多数据源抽象约束”。
+id: ts-no-hardcoded-source-type-in-common-ui
+language: tsx
+files:
+  - src/components/**/*.tsx
+  - src/features/source-manager/**/*.tsx
+ignores:
+  # SQL 编辑器内部按方言切换 CodeMirror 语法高亮，非数据源业务分支。
+  - src/components/codemirror/**/*.tsx
+rule:
+  any:
+    - pattern: $X === "mysql"
+    - pattern: $X === "salesforce"
+    - pattern: $X !== "mysql"
+    - pattern: $X !== "salesforce"
+message: "禁止在通用组件中硬编码数据源类型判断，请通过 getDataSourceDriver(sourceType) 获取适配器或能力声明。"
+severity: error

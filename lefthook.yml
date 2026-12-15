@@ -1,0 +1,14 @@
+# lefthook 配置：在 git pre-commit 阶段对暂存文件执行极速增量检查。
+# 激活方式：pnpm exec lefthook install
+pre-commit:
+  parallel: true
+  commands:
+    oxlint:
+      glob: "*.{ts,tsx}"
+      run: pnpm exec oxlint {staged_files}
+    ast-grep:
+      glob: "*.{ts,tsx,rs}"
+      run: pnpm exec ast-grep scan --config sgconfig.yml {staged_files}
+    rustfmt:
+      glob: "src-tauri/**/*.rs"
+      run: cargo fmt --manifest-path src-tauri/Cargo.toml --check

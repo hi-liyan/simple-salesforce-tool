@@ -65,8 +65,9 @@
 - **透明化与强制审计**：若后端对查询做了分页/包装改写，必须在结果中返回实际下发的 `executedSql`；所有 SQL 执行与安全拦截结果必须可靠写入 `sql_execution_audit`，**禁止静默吞掉审计错误**。
 
 ### 7. 目录与单文件体量约束
-- **后端（`src-tauri/src/`）**：严格按 `domain/`、`drivers/`、`services/`、`storage/`、`commands/`、`modules/` 分层；禁止在 `commands/` 中内嵌业务校验或 SQL 拼接逻辑。
-- **前端（`src/`）**：严格按 `core/`、`drivers/`、`plugins/`、`layouts/`、`components/`（纯 UI 无数据源耦合）、`features/` 组织；单文件组件建议控制在 400 行以内，严禁再次出现上千行的巨型 God File。
+- **权威目录职责矩阵**：详见 [directory-architecture.md](docs/directory-architecture.md)（已由 `.dependency-cruiser.cjs` 与 `scripts/check-arch-boundaries.mjs` 强制校验）。新增文件前必须先确认归属目录，严禁在根目录或冻结遗留目录（`src/queries/`、`src-tauri/src/providers/`）随意新增文件。
+- **后端（`src-tauri/src/`）**：严格按 `drivers/`、`services/`、`storage/`（`*_repo.rs`）、`commands/`（`*_commands.rs`）、`modules/` 分层；禁止在 `commands/` 中内嵌业务校验、SQL 拼接或直接 `use rusqlite::`；禁止下层反向依赖上层。
+- **前端（`src/`）**：严格按 `types/`、`utils/`、`api/`、`store/`、`drivers/`、`components/`（纯 UI 无数据源耦合）、`layouts/`、`features/`、`plugins/`、`pages/` 单向分层；单文件组件建议控制在 400 行以内，严禁再次出现上千行的巨型 God File。
 
 ### 8. 前端核心功能域目录与标准扩展规范
 - **核心功能域目录职责**：
@@ -87,4 +88,6 @@
 
 ### 10. 代码整洁度与编译零警告规范
 - **禁止全局抑制警告**：**严禁**在文件顶部添加 `#![allow(dead_code, unused_imports)]` 掩盖编译警告；重构替换后的旧模块、死代码与无用导入必须同步清理删除，仅对明确保留的架构接口或测试辅助函数使用精准的局部 `#[allow(dead_code)]`。
-- **交付验证铁律**：任何代码提交前，必须确保 `npm run build`（`tsc && vite build`）、`cargo check`、`cargo test` 与对应模块的前端单元测试全部通过。
+- **交付验证铁律**：任何代码提交前，必须确保以下硬门槛全部通过：
+  - 前端：`pnpm check`（含 `oxlint`、`dependency-cruiser` 依赖边界、`ast-grep` 架构红线、`file-size` 行数棘轮、`tsc && vite build`）及对应模块单元测试。
+  - 后端：`cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo check --manifest-path src-tauri/Cargo.toml`、`cargo test --manifest-path src-tauri/Cargo.toml`（逐步向 `cargo clippy --all-targets -- -D warnings` 收紧）。

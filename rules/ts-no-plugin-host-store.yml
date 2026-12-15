@@ -1,0 +1,13 @@
+# 禁止插件直接导入宿主应用内部 Store。
+# 对应 AGENTS.md 第 3 条“插件系统约束（沙箱与 API 隔离）”。
+id: ts-no-plugin-import-host-store
+language: typescript
+files:
+  - src/plugins/**/*.ts
+  - src/plugins/**/*.tsx
+rule:
+  all:
+    - kind: identifier
+    - regex: "^(useAppShellStore|queryWorkspaceStore)$"
+message: "插件严禁直接导入或读写宿主内部 Store，请仅通过注入的 PluginContext（ctx.storage/ctx.ui/ctx.workspace/ctx.ipc/ctx.events）交互。"
+severity: error
