@@ -170,17 +170,29 @@ export const mysqlDriver: DataSourceDriver = {
       },
       {
         key: "transactionMode",
-        label: "默认事务模式（控制台）",
-        type: "select",
+        label: "默认事务模式",
+        type: "radio",
         defaultValue: "auto",
         required: false,
-        group: "advanced",
+        group: "security",
         colSpan: 2,
-        helpText: "自动提交：每条立即生效；手动提交：需显式 Commit / Rollback；智能提交：只读不锁表，写操作自动开启事务。",
+        helpText: "全局生效（覆盖控制台 SQL、数据表格行内与批量变更等全部操作）；修改保存后将自动重置当前连接会话。",
         options: [
-          { label: "自动提交 (Auto-commit)", value: "auto" },
-          { label: "手动提交 (Manual commit)", value: "manual" },
-          { label: "智能提交 (Smart commit)", value: "smart" }
+          {
+            label: "自动提交",
+            value: "auto",
+            description: "Auto · 每条操作立即生效"
+          },
+          {
+            label: "手动提交",
+            value: "manual",
+            description: "Manual · 需显式 Commit / Rollback"
+          },
+          {
+            label: "智能提交",
+            value: "smart",
+            description: "Smart · 只读不锁表，写操作开事务"
+          }
         ]
       }
     ],

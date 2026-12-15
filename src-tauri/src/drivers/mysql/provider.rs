@@ -815,13 +815,7 @@ impl MySqlProvider {
 
         let config = MySqlSourceConfig::from_source(source)?;
         let pool = self.acquire_pool(source, &config).await?;
-        let default_mode = TransactionMode::from_str_lossy(
-            source
-                .config_json
-                .get("transactionMode")
-                .and_then(Value::as_str)
-                .unwrap_or("auto"),
-        );
+        let default_mode = crate::services::sql_guard::resolve_source_transaction_mode(source);
 
         let mut session = manager
             .take_or_init_console_session(session_id, &source.id, default_mode)
@@ -917,13 +911,7 @@ impl MySqlProvider {
         source: &SalesforceSource,
         session_id: &str,
     ) -> Result<crate::drivers::ConsoleTransactionStatus, AppError> {
-        let default_mode = TransactionMode::from_str_lossy(
-            source
-                .config_json
-                .get("transactionMode")
-                .and_then(Value::as_str)
-                .unwrap_or("auto"),
-        );
+        let default_mode = crate::services::sql_guard::resolve_source_transaction_mode(source);
         if let Some(manager) = &self.connection_manager {
             return Ok(manager
                 .get_console_session_status(session_id, &source.id, default_mode)
@@ -967,7 +955,7 @@ impl MySqlProvider {
         let Some(manager) = &self.connection_manager else {
             return Err(AppError::Biz("连接管理器未初始化".to_string()));
         };
-        let default_mode = TransactionMode::Auto;
+        let default_mode = crate::services::sql_guard::resolve_source_transaction_mode(source);
         let mut session = manager
             .take_or_init_console_session(session_id, &source.id, default_mode)
             .await;
@@ -997,7 +985,7 @@ impl MySqlProvider {
         let Some(manager) = &self.connection_manager else {
             return Err(AppError::Biz("连接管理器未初始化".to_string()));
         };
-        let default_mode = TransactionMode::Auto;
+        let default_mode = crate::services::sql_guard::resolve_source_transaction_mode(source);
         let mut session = manager
             .take_or_init_console_session(session_id, &source.id, default_mode)
             .await;

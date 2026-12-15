@@ -12,7 +12,10 @@ use crate::services::audit_service::AuditService;
 use crate::services::metadata_service::MetadataService;
 use crate::services::mutation_plan_service::MutationPlanCache;
 use crate::services::source_service::SourceService;
-use crate::services::sql_guard::{evaluate_sql_safety, SqlGuardContext, SqlGuardDecision, SqlRiskLevel};
+use crate::services::sql_guard::{
+    ensure_source_writable, evaluate_sql_safety, resolve_source_environment,
+    resolve_source_read_only, SqlGuardContext, SqlGuardDecision, SqlRiskLevel,
+};
 use crate::storage::audit_repo::SqlExecutionAuditRecord;
 use crate::storage::Storage;
 
@@ -108,17 +111,8 @@ impl<'a> QueryService<'a> {
             .unwrap_or(query_text);
         let source = SourceService::new(self.storage).get_runtime_source(source_id)?;
         let driver = self.driver_registry.get(&source.source_type)?;
-        let environment = source
-            .config_json
-            .get("environment")
-            .and_then(|v| v.as_str())
-            .unwrap_or("default")
-            .to_string();
-        let read_only = source
-            .config_json
-            .get("readOnly")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let environment = resolve_source_environment(&source);
+        let read_only = resolve_source_read_only(&source);
 
         let decision = evaluate_sql_safety(
             query_text,
@@ -262,6 +256,20 @@ impl<'a> QueryService<'a> {
         payload: RecordSaveWithDeletePayload,
     ) -> Result<PreparedMutationPlanDto, AppError> {
         let source = SourceService::new(self.storage).get_runtime_source(&payload.source_id)?;
+        // 行内注释：只读门禁前置拦截，防止在预览阶段绕过安全策略进入提交。
+        ensure_source_writable(
+            self.storage,
+            &source,
+            "datagrid_prepare",
+            "BATCH_MUTATION",
+            &format!(
+                "PREPARE MUTATION ON {} (create={}, update={}, delete={})",
+                payload.object_name,
+                payload.creates.len(),
+                payload.updates.len(),
+                payload.deletes.len()
+            ),
+        )?;
         let driver = self.driver_registry.get(&source.source_type)?;
         if !driver.capabilities().supports_mutation_preview {
             return Err(AppError::Biz(format!(
@@ -304,13 +312,22 @@ impl<'a> QueryService<'a> {
     ) -> Result<MutationExecutionResult, AppError> {
         let plan = cache.take_verified_plan(plan_id, plan_hash)?;
         let source = SourceService::new(self.storage).get_runtime_source(&plan.source_id)?;
-        let driver = self.driver_registry.get(&source.source_type)?;
+        let environment = resolve_source_environment(&source);
         let preview_sql_joined = plan
             .preview_items
             .iter()
             .map(|item| item.preview_sql.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        // 行内注释：提交阶段再次强校验只读门禁，防止用户在预览弹窗打开期间将数据源切换为只读。
+        ensure_source_writable(
+            self.storage,
+            &source,
+            "datagrid_commit",
+            "BATCH_MUTATION",
+            &preview_sql_joined,
+        )?;
+        let driver = self.driver_registry.get(&source.source_type)?;
 
         let started = Instant::now();
         let exec_res = driver
@@ -333,7 +350,7 @@ impl<'a> QueryService<'a> {
                 audit_service.record_sql_execution(&SqlExecutionAuditRecord {
                     source_id: source.id.clone(),
                     source_name: source.name.clone(),
-                    environment: "default".to_string(),
+                    environment,
                     operation_source: "datagrid_commit".to_string(),
                     raw_sql: preview_sql_joined.clone(),
                     executed_sql: preview_sql_joined,
@@ -353,7 +370,7 @@ impl<'a> QueryService<'a> {
                 audit_service.record_sql_execution(&SqlExecutionAuditRecord {
                     source_id: source.id.clone(),
                     source_name: source.name.clone(),
-                    environment: "default".to_string(),
+                    environment,
                     operation_source: "datagrid_commit".to_string(),
                     raw_sql: preview_sql_joined.clone(),
                     executed_sql: preview_sql_joined,

@@ -231,17 +231,8 @@ async fn run_agent_stream_inner(
         .map_err(|e| e.to_string())?;
     let capabilities = driver.capabilities();
 
-    let environment = source
-        .config_json
-        .get("environment")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default")
-        .to_string();
-    let read_only = source
-        .config_json
-        .get("readOnly")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let environment = crate::services::sql_guard::resolve_source_environment(&source);
+    let read_only = crate::services::sql_guard::resolve_source_read_only(&source);
 
     let system_prompt = build_agent_system_prompt(
         &source.name,

@@ -116,21 +116,21 @@ export interface DriverConnectionField {
   // 显示标签。
   label: string;
   // 输入类型。
-  type: "text" | "password" | "number" | "select";
+  type: "text" | "password" | "number" | "select" | "radio";
   // 占位提示。
   placeholder?: string;
   // 默认值。
   defaultValue?: string;
   // 是否必填。
   required?: boolean;
-  // 所属分组：auth 为主连接区，advanced 为高级折叠区。
-  group: "auth" | "advanced";
+  // 所属分组：auth 为主连接区，security 为安全与事务区，advanced 为高级选项区。
+  group: "auth" | "security" | "advanced";
   // 栅格跨度（1 或 2 列）。
   colSpan?: 1 | 2;
   // 字段说明。
   helpText?: string;
-  // 下拉选项（仅 type === "select" 时使用）。
-  options?: { label: string; value: string }[];
+  // 下拉或单选选项（type === "select" 或 "radio" 时使用）。
+  options?: { label: string; value: string; description?: string }[];
 }
 
 // 统一连接表单的通用元信息。

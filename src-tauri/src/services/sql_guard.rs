@@ -1,4 +1,12 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::drivers::TransactionMode;
+use crate::error::AppError;
+use crate::models::SalesforceSource;
+use crate::services::audit_service::AuditService;
+use crate::storage::audit_repo::SqlExecutionAuditRecord;
+use crate::storage::Storage;
 
 /// SQL 安全检查风险等级。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +45,7 @@ pub enum SqlGuardDecision {
 /// SQL 安全检查上下文。
 #[derive(Debug, Clone)]
 pub struct SqlGuardContext {
-    /// 数据源环境（如 default / dev / staging / prod）。
+    /// 数据源环境（如 default / staging / prod）。
     pub environment: String,
     /// 是否只读数据源。
     pub read_only: bool,
@@ -45,39 +53,158 @@ pub struct SqlGuardContext {
     pub confirmed: bool,
 }
 
-/// 检查 SQL/SOQL 语句安全性，防止只读源写入与无保护高危操作。
+/// 从数据源配置解析是否开启了只读保护模式（兼容布尔与字符串形态）。
+pub fn resolve_source_read_only(source: &SalesforceSource) -> bool {
+    match source.config_json.get("readOnly") {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(text)) => matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "yes" | "on"
+        ),
+        Some(Value::Number(num)) => num.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    }
+}
+
+/// 从数据源配置解析归一化后的环境标识（prod / staging / default）。
+pub fn resolve_source_environment(source: &SalesforceSource) -> String {
+    let raw = source
+        .config_json
+        .get("environment")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .trim()
+        .to_ascii_lowercase();
+    match raw.as_str() {
+        "prod" => "prod".to_string(),
+        "staging" => "staging".to_string(),
+        _ => "default".to_string(),
+    }
+}
+
+/// 从数据源配置解析默认事务模式（auto / manual / smart）。
+pub fn resolve_source_transaction_mode(source: &SalesforceSource) -> TransactionMode {
+    let raw = source
+        .config_json
+        .get("transactionMode")
+        .and_then(Value::as_str)
+        .unwrap_or("auto");
+    TransactionMode::from_str_lossy(raw)
+}
+
+/// 统一写操作只读门禁：若数据源已锁定只读，可靠写入审计日志并硬拦截。
+pub fn ensure_source_writable(
+    storage: &Storage,
+    source: &SalesforceSource,
+    operation_source: &str,
+    statement_type: &str,
+    summary_sql: &str,
+) -> Result<(), AppError> {
+    if !resolve_source_read_only(source) {
+        return Ok(());
+    }
+    let environment = resolve_source_environment(source);
+    let reason = "当前数据源已锁定为只读保护模式，禁止执行任何新增、更新、删除或 DDL 操作。";
+    // 行内注释：只读拦截必须可靠写入 sql_execution_audit，禁止静默吞错。
+    AuditService::new(storage).record_sql_execution(&SqlExecutionAuditRecord {
+        source_id: source.id.clone(),
+        source_name: source.name.clone(),
+        environment,
+        operation_source: operation_source.to_string(),
+        raw_sql: summary_sql.to_string(),
+        executed_sql: String::new(),
+        statement_type: statement_type.to_string(),
+        risk_level: "blocked".to_string(),
+        plan_hash: String::new(),
+        rows_affected: 0,
+        rows_returned: 0,
+        duration_ms: 0,
+        success: false,
+        error_message: reason.to_string(),
+    })?;
+    Err(AppError::Biz(reason.to_string()))
+}
+
+/// 检查 SQL/SOQL 语句安全性，防止只读源写入、多语句绕过、注释混淆与无保护高危操作。
 pub fn evaluate_sql_safety(sql: &str, ctx: &SqlGuardContext) -> SqlGuardDecision {
-    let trimmed = strip_leading_comments(sql).trim();
-    if trimmed.is_empty() {
+    let statements = split_statements_lexer_aware(sql);
+    if statements.is_empty() {
         return SqlGuardDecision::Deny {
             statement_type: "EMPTY".to_string(),
             reason: "SQL 语句不能为空".to_string(),
         };
     }
 
-    let upper = trimmed.to_ascii_uppercase();
-    let statement_type = detect_statement_type(&upper);
-    let is_read_only_stmt = matches!(
-        statement_type.as_str(),
-        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH"
-    );
+    let mut strictest = SqlGuardDecision::Allow {
+        statement_type: "SELECT".to_string(),
+        risk_level: SqlRiskLevel::Low,
+    };
+    let mut has_seen = false;
 
-    if ctx.read_only && !is_read_only_stmt {
+    for stmt in statements {
+        let decision = evaluate_single_statement(&stmt, ctx);
+        if !has_seen {
+            strictest = decision;
+            has_seen = true;
+            continue;
+        }
+        strictest = pick_stricter_decision(strictest, decision);
+        if matches!(strictest, SqlGuardDecision::Deny { .. }) {
+            return strictest;
+        }
+    }
+
+    strictest
+}
+
+/// 比较两条判定结果，返回风险更高/限制更严格的一条（Deny > RequireConfirmation > Allow(High/Medium/Low)）。
+fn pick_stricter_decision(a: SqlGuardDecision, b: SqlGuardDecision) -> SqlGuardDecision {
+    let rank = |d: &SqlGuardDecision| match d {
+        SqlGuardDecision::Deny { .. } => 100,
+        SqlGuardDecision::RequireConfirmation { .. } => 50,
+        SqlGuardDecision::Allow { risk_level, .. } => match risk_level {
+            SqlRiskLevel::High => 30,
+            SqlRiskLevel::Medium => 20,
+            SqlRiskLevel::Low => 10,
+        },
+    };
+    if rank(&b) > rank(&a) {
+        b
+    } else {
+        a
+    }
+}
+
+/// 评估单条 SQL/SOQL 语句的安全性。
+fn evaluate_single_statement(tokens: &[String], ctx: &SqlGuardContext) -> SqlGuardDecision {
+    let Some(first) = tokens.first() else {
+        return SqlGuardDecision::Deny {
+            statement_type: "EMPTY".to_string(),
+            reason: "SQL 语句不能为空".to_string(),
+        };
+    };
+    let statement_type = first.clone();
+    let is_read_only = is_strictly_read_only_tokens(tokens);
+
+    if ctx.read_only && !is_read_only {
         return SqlGuardDecision::Deny {
             statement_type,
-            reason: "当前数据源已锁定为只读模式，禁止执行任何写入或 DDL 语句。".to_string(),
+            reason: "当前数据源已锁定为只读保护模式，禁止执行任何写入或 DDL 语句。".to_string(),
         };
     }
 
-    if is_read_only_stmt {
+    if is_read_only {
         return SqlGuardDecision::Allow {
             statement_type,
             risk_level: SqlRiskLevel::Low,
         };
     }
 
-    // 检查高危 DDL。
-    if matches!(statement_type.as_str(), "DROP" | "TRUNCATE" | "ALTER") {
+    // 检查高危 DDL 与权限变更语句。
+    if matches!(
+        statement_type.as_str(),
+        "DROP" | "TRUNCATE" | "ALTER" | "RENAME" | "GRANT" | "REVOKE"
+    ) {
         if ctx.confirmed {
             return SqlGuardDecision::Allow {
                 statement_type,
@@ -87,12 +214,14 @@ pub fn evaluate_sql_safety(sql: &str, ctx: &SqlGuardContext) -> SqlGuardDecision
         return SqlGuardDecision::RequireConfirmation {
             statement_type: statement_type.clone(),
             risk_level: SqlRiskLevel::High,
-            reason: format!("检测到高危结构变更语句 `{statement_type}`，请确认后再执行。"),
+            reason: format!("检测到高危结构/权限变更语句 `{statement_type}`，请确认后再执行。"),
         };
     }
 
-    // 检查无 WHERE 条件的 UPDATE / DELETE。
-    if matches!(statement_type.as_str(), "UPDATE" | "DELETE") && !has_where_clause(&upper) {
+    // 检查无 WHERE 条件的 UPDATE / DELETE（基于词法 token，防止注释或字符串内伪造 WHERE 绕过）。
+    if matches!(statement_type.as_str(), "UPDATE" | "DELETE")
+        && !tokens.iter().any(|tok| tok == "WHERE")
+    {
         if ctx.confirmed {
             return SqlGuardDecision::Allow {
                 statement_type,
@@ -106,7 +235,7 @@ pub fn evaluate_sql_safety(sql: &str, ctx: &SqlGuardContext) -> SqlGuardDecision
         };
     }
 
-    // 生产环境任意写操作均需二次确认。
+    // 生产环境任意非只读操作均需二次确认。
     if ctx.environment.trim().eq_ignore_ascii_case("prod") && !ctx.confirmed {
         return SqlGuardDecision::RequireConfirmation {
             statement_type,
@@ -121,42 +250,160 @@ pub fn evaluate_sql_safety(sql: &str, ctx: &SqlGuardContext) -> SqlGuardDecision
     }
 }
 
-/// 剥离前导单行/多行注释，避免注释干扰语句类型识别。
-fn strip_leading_comments(mut input: &str) -> &str {
-    loop {
-        let trimmed = input.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("--") {
-            if let Some(idx) = rest.find('\n') {
-                input = &rest[idx + 1..];
-                continue;
+/// 严格白名单判定 token 序列是否为真正只读语句（拒绝写 CTE、OUTFILE、FOR UPDATE、EXPLAIN ANALYZE 写操作等）。
+fn is_strictly_read_only_tokens(tokens: &[String]) -> bool {
+    let Some(first) = tokens.first() else {
+        return false;
+    };
+    let contains_pair = |a: &str, b: &str| {
+        tokens
+            .windows(2)
+            .any(|pair| pair[0] == a && pair[1] == b)
+    };
+    let contains_mutating_keyword = tokens.iter().any(|tok| {
+        matches!(
+            tok.as_str(),
+            "INSERT"
+                | "UPDATE"
+                | "DELETE"
+                | "REPLACE"
+                | "MERGE"
+                | "CREATE"
+                | "DROP"
+                | "ALTER"
+                | "TRUNCATE"
+                | "RENAME"
+                | "GRANT"
+                | "REVOKE"
+                | "LOCK"
+                | "UNLOCK"
+                | "CALL"
+                | "LOAD"
+        )
+    });
+
+    match first.as_str() {
+        "SHOW" | "DESCRIBE" | "DESC" => true,
+        "SELECT" => {
+            if contains_pair("INTO", "OUTFILE")
+                || contains_pair("INTO", "DUMPFILE")
+                || contains_pair("FOR", "UPDATE")
+                || contains_pair("FOR", "SHARE")
+                || contains_pair("LOCK", "IN")
+            {
+                return false;
             }
-            return "";
+            true
         }
-        if let Some(rest) = trimmed.strip_prefix("/*") {
-            if let Some(idx) = rest.find("*/") {
-                input = &rest[idx + 2..];
-                continue;
+        "WITH" => {
+            if contains_mutating_keyword
+                || contains_pair("INTO", "OUTFILE")
+                || contains_pair("INTO", "DUMPFILE")
+                || contains_pair("FOR", "UPDATE")
+            {
+                return false;
             }
-            return "";
+            tokens.iter().any(|tok| tok == "SELECT")
         }
-        return trimmed;
+        "EXPLAIN" => {
+            // 行内注释：EXPLAIN ANALYZE 在 MySQL 中会实际执行目标语句，若含写关键字则按非只读处理。
+            if tokens.get(1).is_some_and(|tok| tok == "ANALYZE") && contains_mutating_keyword {
+                return false;
+            }
+            !contains_mutating_keyword
+        }
+        _ => false,
     }
 }
 
-/// 识别主语句关键字。
-fn detect_statement_type(upper_sql: &str) -> String {
-    upper_sql
-        .split(|ch: char| ch.is_whitespace() || ch == '(' || ch == ';')
-        .find(|token| !token.is_empty())
-        .unwrap_or("UNKNOWN")
-        .to_string()
-}
+/// 词法感知地拆分 SQL 语句并提取每条语句的大写关键字/标识符 token 列表。
+/// 跳过 `--`、`#`、`/* ... */` 注释以及单引号/双引号/反引号包裹的字面量内容。
+fn split_statements_lexer_aware(input: &str) -> Vec<Vec<String>> {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut statements: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
 
-/// 判断 UPDATE / DELETE 语句是否包含 WHERE 子句。
-fn has_where_clause(upper_sql: &str) -> bool {
-    upper_sql
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
-        .any(|token| token == "WHERE")
+    while i < len {
+        let b = bytes[i];
+        // 空白跳过。
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // 单行注释 `--`。
+        if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // MySQL 单行注释 `#`。
+        if b == b'#' {
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // 多行注释 `/* ... */`。
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = if i + 1 < len { i + 2 } else { len };
+            continue;
+        }
+        // 字符串或标识符引号，内容不参与关键字判定（防止字符串内出现 WHERE / DELETE 等干扰）。
+        if b == b'\'' || b == b'"' || b == b'`' {
+            let quote = b;
+            i += 1;
+            while i < len {
+                let ch = bytes[i];
+                if ch == b'\\' && quote != b'`' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if ch == quote {
+                    if i + 1 < len && bytes[i + 1] == quote {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // 语句分隔符 `;`。
+        if b == b';' {
+            if !current.is_empty() {
+                statements.push(std::mem::take(&mut current));
+            }
+            i += 1;
+            continue;
+        }
+        // 标识符 / SQL 关键字。
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            current.push(input[start..i].to_ascii_uppercase());
+            continue;
+        }
+        i += 1;
+    }
+
+    if !current.is_empty() {
+        statements.push(current);
+    }
+    statements
 }
 
 #[cfg(test)]
@@ -177,9 +424,45 @@ mod tests {
     }
 
     #[test]
-    fn requires_confirmation_for_update_without_where() {
+    fn denies_hash_comment_and_multi_statement_bypass_on_readonly_source() {
         let decision = evaluate_sql_safety(
-            "/* comment */ UPDATE users SET active = 0",
+            "# harmless comment\nSELECT 1; DELETE FROM users WHERE id = 1;",
+            &SqlGuardContext {
+                environment: "dev".into(),
+                read_only: true,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(decision, SqlGuardDecision::Deny { .. }));
+    }
+
+    #[test]
+    fn denies_mutating_cte_and_outfile_on_readonly_source() {
+        let cte = evaluate_sql_safety(
+            "WITH x AS (SELECT 1) DELETE FROM users WHERE id = 1",
+            &SqlGuardContext {
+                environment: "dev".into(),
+                read_only: true,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(cte, SqlGuardDecision::Deny { .. }));
+
+        let outfile = evaluate_sql_safety(
+            "SELECT * FROM users INTO OUTFILE '/tmp/dump.csv'",
+            &SqlGuardContext {
+                environment: "dev".into(),
+                read_only: true,
+                confirmed: true,
+            },
+        );
+        assert!(matches!(outfile, SqlGuardDecision::Deny { .. }));
+    }
+
+    #[test]
+    fn requires_confirmation_for_update_without_real_where() {
+        let decision = evaluate_sql_safety(
+            "/* comment */ UPDATE users SET name = 'WHERE' /* WHERE 1=1 */",
             &SqlGuardContext {
                 environment: "dev".into(),
                 read_only: false,
@@ -212,5 +495,24 @@ mod tests {
                 risk_level: SqlRiskLevel::Low,
             }
         );
+    }
+
+    #[test]
+    fn allows_safe_cte_select_on_readonly_source() {
+        let decision = evaluate_sql_safety(
+            "WITH recent AS (SELECT id FROM users LIMIT 5) SELECT * FROM recent",
+            &SqlGuardContext {
+                environment: "prod".into(),
+                read_only: true,
+                confirmed: false,
+            },
+        );
+        assert!(matches!(
+            decision,
+            SqlGuardDecision::Allow {
+                risk_level: SqlRiskLevel::Low,
+                ..
+            }
+        ));
     }
 }

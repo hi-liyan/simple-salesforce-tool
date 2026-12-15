@@ -13,6 +13,10 @@ use crate::providers::{
     preview_create_record_sql, preview_delete_record_sql, preview_save_records_with_deletes_items,
     preview_update_record_sql, provider_for_source,
 };
+use crate::services::sql_guard::{
+    ensure_source_writable, evaluate_sql_safety, resolve_source_environment,
+    resolve_source_read_only, SqlGuardContext, SqlGuardDecision,
+};
 use super::common::*;
 
 /// 执行 SOQL 查询并返回记录集。
@@ -33,6 +37,31 @@ pub async fn query_records(
         .storage
         .read(|connection| db::get_source(connection, &source_id))
         .map_err(AppError::to_string_error)?;
+    let read_only = resolve_source_read_only(&source);
+    let environment = resolve_source_environment(&source);
+    // 行内注释：即使是旧版 query_records 入口也必须经过 SQL 安全网关，防止只读数据源被写语句绕过。
+    if read_only {
+        if let SqlGuardDecision::Deny {
+            statement_type,
+            reason,
+        } = evaluate_sql_safety(
+            &query_text,
+            &SqlGuardContext {
+                environment,
+                read_only,
+                confirmed: false,
+            },
+        ) {
+            let _ = ensure_source_writable(
+                &state.storage,
+                &source,
+                "query_records",
+                &statement_type,
+                &query_text,
+            );
+            return Err(reason);
+        }
+    }
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);
@@ -79,7 +108,15 @@ pub async fn query_records(
     };
 
     match query_result {
-        Ok(result) => {
+        Ok(mut result) => {
+            // 行内注释：只读数据源强制将结果集标记为不可编辑，与后端写门禁保持一致。
+            if read_only {
+                if let Some(meta) = result.result_meta.as_mut() {
+                    meta.editable = false;
+                    meta.readonly_reason =
+                        Some("当前数据源已锁定为只读保护模式，禁止新增、编辑或删除记录。".to_string());
+                }
+            }
             write_system_log(
                 &state,
                 "INFO",
@@ -250,6 +287,14 @@ pub async fn create_record(
         .storage
         .read(|connection| db::get_source(connection, &payload.source_id))
         .map_err(AppError::to_string_error)?;
+    ensure_source_writable(
+        &state.storage,
+        &source,
+        "create_record",
+        "INSERT",
+        &format!("INSERT INTO {} (single record)", payload.object_name),
+    )
+    .map_err(AppError::to_string_error)?;
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);
@@ -360,6 +405,19 @@ pub async fn save_records(
         .storage
         .read(|connection| db::get_source(connection, &payload.source_id))
         .map_err(AppError::to_string_error)?;
+    ensure_source_writable(
+        &state.storage,
+        &source,
+        "save_records",
+        "BATCH_MUTATION",
+        &format!(
+            "SAVE RECORDS ON {} (create={}, update={})",
+            payload.object_name,
+            payload.creates.len(),
+            payload.updates.len()
+        ),
+    )
+    .map_err(AppError::to_string_error)?;
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);
@@ -526,6 +584,20 @@ pub async fn save_records_with_deletes(
         .storage
         .read(|connection| db::get_source(connection, &payload.source_id))
         .map_err(AppError::to_string_error)?;
+    ensure_source_writable(
+        &state.storage,
+        &source,
+        "save_records_with_deletes",
+        "BATCH_MUTATION",
+        &format!(
+            "BATCH MUTATION ON {} (create={}, update={}, delete={})",
+            payload.object_name,
+            payload.creates.len(),
+            payload.updates.len(),
+            payload.deletes.len()
+        ),
+    )
+    .map_err(AppError::to_string_error)?;
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);
@@ -646,6 +718,14 @@ pub async fn update_record(
         .storage
         .read(|connection| db::get_source(connection, &source_id))
         .map_err(AppError::to_string_error)?;
+    ensure_source_writable(
+        &state.storage,
+        &source,
+        "update_record",
+        "UPDATE",
+        &format!("UPDATE {} WHERE id = {}", object_name, record_id),
+    )
+    .map_err(AppError::to_string_error)?;
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);
@@ -752,6 +832,14 @@ pub async fn delete_record(
         .storage
         .read(|connection| db::get_source(connection, &source_id))
         .map_err(AppError::to_string_error)?;
+    ensure_source_writable(
+        &state.storage,
+        &source,
+        "delete_record",
+        "DELETE",
+        &format!("DELETE FROM {} WHERE id = {}", object_name, record_id),
+    )
+    .map_err(AppError::to_string_error)?;
     let provider =
         provider_for_source(state.inner(), &source).map_err(AppError::to_string_error)?;
     let log_category = resolve_log_category(&source);

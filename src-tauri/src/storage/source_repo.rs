@@ -81,15 +81,17 @@ pub fn insert_source(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let environment = normalize_environment(config_json.get("environment").and_then(Value::as_str));
     tx.execute(
         "INSERT INTO data_sources (
             id, name, source_type, environment, color, sort_order, enabled,
             config_json, secret_bundle_id, version, created_at, updated_at, archived_at
-        ) VALUES (?1, ?2, ?3, 'default', ?4, ?5, 1, ?6, ?7, 1, ?8, ?8, NULL)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, 1, ?9, ?9, NULL)",
         params![
             source_id,
             payload.name.trim(),
             normalize_source_type(Some(&payload.source_type)),
+            environment,
             color,
             next_source_sort_order(tx)?,
             serde_json::to_string(&config_json)?,
@@ -114,21 +116,24 @@ pub fn update_source(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let environment = normalize_environment(config_json.get("environment").and_then(Value::as_str));
     tx.execute(
         "UPDATE data_sources
          SET
            name = ?2,
            source_type = ?3,
-           color = ?4,
-           config_json = ?5,
-           secret_bundle_id = ?6,
-           version = ?7,
-           updated_at = ?8
+           environment = ?4,
+           color = ?5,
+           config_json = ?6,
+           secret_bundle_id = ?7,
+           version = ?8,
+           updated_at = ?9
          WHERE id = ?1",
         params![
             source_id,
             payload.name.trim(),
             normalize_source_type(Some(&payload.source_type)),
+            environment,
             color,
             serde_json::to_string(&config_json)?,
             secret_bundle_id.or(current.secret_bundle_id.as_deref()),
@@ -250,6 +255,15 @@ fn normalize_source_type(source_type: Option<&str>) -> String {
         return "mysql".to_string();
     }
     "salesforce".to_string()
+}
+
+/// 归一化数据源环境标识（prod / staging / default）。
+fn normalize_environment(environment: Option<&str>) -> String {
+    match environment.unwrap_or("default").trim().to_ascii_lowercase().as_str() {
+        "prod" => "prod".to_string(),
+        "staging" => "staging".to_string(),
+        _ => "default".to_string(),
+    }
 }
 
 /// 读取下一个排序号。

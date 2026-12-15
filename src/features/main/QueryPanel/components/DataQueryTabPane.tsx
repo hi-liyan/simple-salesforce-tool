@@ -728,10 +728,15 @@ export function DataQueryTabPane({
       }),
     [activeTab?.currentSoql, activeTab?.describe, activeTab?.objectName, activeTab?.sourceType, selectedSourceType]
   );
-  // MySQL 结果集只读原因：为空表示当前结果集允许编辑。
-  const mysqlResultReadonlyReason = isMysqlSource && !mysqlResultUpdateCapability.editable
-    ? mysqlResultUpdateCapability.reason
+  // 后端安全网关返回的只读状态（覆盖只读保护模式锁定与不可更新结果集）。
+  const backendResultReadonlyReason = activeTab?.result.resultMeta?.editable === false
+    ? (activeTab.result.resultMeta.readonlyReason || "当前数据源或结果集已锁定为只读。")
     : "";
+  // 结果集只读原因：为空表示允许编辑，优先采用后端安全网关判定结果。
+  const mysqlResultReadonlyReason = backendResultReadonlyReason
+    || (isMysqlSource && !mysqlResultUpdateCapability.editable
+      ? mysqlResultUpdateCapability.reason
+      : "");
   // MySQL 新建行必填缺失：用于前置禁用“执行更新”，避免用户点了才收到错误。
   const mysqlHasMissingRequiredCreateFields = useMemo(
     () => isMysqlSource && Boolean(activeTab?.describe) && hasMysqlMissingRequiredFields(activeTab?.result.records || [], activeTab?.describe || null),
