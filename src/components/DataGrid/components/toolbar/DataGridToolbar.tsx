@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  Check,
   Code2,
   Columns3,
   Download,
@@ -9,7 +8,6 @@ import {
   Lock,
   Plus,
   RefreshCw,
-  RotateCcw,
   Save,
   ScrollText,
   Trash2,
@@ -18,24 +16,9 @@ import {
 import { DataGridPagination, type DataGridPaginationProps } from "./DataGridPagination.tsx";
 import { ToolbarButton } from "./ToolbarButton.tsx";
 import { ToolbarDivider, ToolbarGroup } from "./ToolbarGroup.tsx";
+import { TransactionControl, type DataGridTransactionConfig } from "./TransactionControl.tsx";
 
-// 交互式会话事务控制配置（由支持事务的数据源驱动注入）。
-export type DataGridTransactionConfig = {
-  // 当前事务模式。
-  mode: "auto" | "manual" | "smart";
-  // 是否存在未提交数据库事务。
-  inTransaction: boolean;
-  // 已写入事务但未提交的语句数。
-  uncommittedCount: number;
-  // 事务请求处理中。
-  busy?: boolean;
-  // 切换事务模式。
-  onChangeMode: (mode: "auto" | "manual" | "smart") => void;
-  // 提交挂起事务。
-  onCommit: () => void;
-  // 回滚挂起事务。
-  onRollback: () => void;
-};
+export type { DataGridTransactionConfig } from "./TransactionControl.tsx";
 
 export type DataGridToolbarProps = {
   // 加载中状态（控制刷新图标旋转与操作禁用）。
@@ -142,13 +125,7 @@ export function DataGridToolbar({
   const hasRowActions = Boolean(onCreateRow || onDeleteSelected);
   const hasMutationActions = Boolean(onPreviewChanges || onDiscardChanges || onSaveChanges);
   const hasViewTools = Boolean(onToggleFilter || onExport);
-  const hasRightPanels = Boolean(transaction || showDdlButton || showFieldsButton || showLogsButton || rightExtra);
-  const txModeDotClass =
-    transaction?.mode === "manual"
-      ? "bg-amber-500"
-      : transaction?.mode === "smart"
-        ? "bg-sky-500"
-        : "bg-emerald-500";
+  const hasRightPanels = Boolean(showDdlButton || showFieldsButton || showLogsButton || rightExtra);
 
   return (
     <div
@@ -247,7 +224,15 @@ export function DataGridToolbar({
           </>
         )}
 
-        {/* 分组 ④：筛选与导出 */}
+        {/* 分组 ④：交互式会话事务（紧邻本地变更提交区，保证编辑 -> 保存 -> 提交/回滚在同一视觉动线）。 */}
+        {transaction && (
+          <>
+            <ToolbarDivider />
+            <TransactionControl transaction={transaction} loading={loading} />
+          </>
+        )}
+
+        {/* 分组 ⑤：筛选与导出 */}
         {hasViewTools && (
           <>
             <ToolbarDivider />
@@ -288,55 +273,9 @@ export function DataGridToolbar({
         )}
       </div>
 
-      {/* 右侧事务控制与辅助面板区：交互式事务 | 结构 DDL / 字段与 SOQL / 执行日志。 */}
+      {/* 右侧辅助面板区：结构 DDL / 字段与 SOQL / 执行日志。 */}
       {hasRightPanels && (
         <div className="flex min-w-max shrink-0 items-center">
-          {transaction && (
-            <>
-              <ToolbarGroup highlighted={transaction.inTransaction}>
-                <span className={`ml-1 h-1.5 w-1.5 shrink-0 rounded-full ${txModeDotClass}`} />
-                <select
-                  className="select select-ghost select-xs h-6 min-h-[24px] rounded-md px-1.5 text-[11.5px] font-medium text-neutral focus:bg-base-200/70 focus:outline-none"
-                  value={transaction.mode}
-                  disabled={loading || Boolean(transaction.busy) || transaction.inTransaction}
-                  title={
-                    transaction.inTransaction
-                      ? "当前存在未提交事务，请先提交或回滚后再切换事务模式"
-                      : "切换数据表保存事务模式：自动 / 手动 / 智能"
-                  }
-                  aria-label="事务模式"
-                  onChange={(event) =>
-                    transaction.onChangeMode(event.target.value as "auto" | "manual" | "smart")
-                  }
-                >
-                  <option value="auto">自动 (Auto)</option>
-                  <option value="manual">手动 (Manual)</option>
-                  <option value="smart">智能 (Smart)</option>
-                </select>
-                {transaction.inTransaction && (
-                  <>
-                    <ToolbarButton
-                      title={`提交当前挂起事务 (COMMIT，已执行 ${transaction.uncommittedCount} 条)`}
-                      tone="primary"
-                      disabled={loading || Boolean(transaction.busy)}
-                      icon={<Check size={13} />}
-                      label={`提交 (${transaction.uncommittedCount})`}
-                      onClick={transaction.onCommit}
-                    />
-                    <ToolbarButton
-                      title="回滚当前挂起事务 (ROLLBACK)"
-                      tone="danger"
-                      disabled={loading || Boolean(transaction.busy)}
-                      icon={<RotateCcw size={13} />}
-                      label="回滚"
-                      onClick={transaction.onRollback}
-                    />
-                  </>
-                )}
-              </ToolbarGroup>
-              {(showDdlButton || showFieldsButton || showLogsButton || rightExtra) && <ToolbarDivider />}
-            </>
-          )}
           <ToolbarGroup>
             {showDdlButton && onToggleDdl && (
               <ToolbarButton

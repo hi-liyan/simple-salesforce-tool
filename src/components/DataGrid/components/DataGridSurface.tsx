@@ -351,7 +351,7 @@ export function DataGridSurface({
             if (!copyColumnId) return;
             const record = records[row] || {};
             const copyRecord = records[copyRow] || {};
-            const recordId = String(record.Id ?? "").trim();
+            const recordId = String(selectableIds[row] || record.Id || "").trim(); // 行内注释：优先使用适配后的跨数据源主键 selectableIds。
             const isDataColumn = !columnId.startsWith("__");
             const metadata = isDataColumn ? (fieldMetadataMap[columnId] || {}) : {};
             const isNewRow = Boolean(record.__isNew);
