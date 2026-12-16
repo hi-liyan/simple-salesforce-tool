@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, RotateCcw, Save, Sparkles, Table2, Trash2, X } from "lucide-react";
+import { Plus, Sparkles, Table2, X } from "lucide-react";
 import { useAiStore } from "../../../../store/useAiStore";
 import { openContextMenu } from "../../../../components/context-menu";
 import { buildTabContextMenuNodes } from "../../../../components/tabs/tabContextMenu";
 import { DataGrid } from "../../../../components/DataGrid";
+import { DataGridToolbar } from "../../../../components/DataGrid/components/toolbar";
+import { DataExportModal } from "../../../data-export/DataExportModal";
 import { NoticeAlert } from "../../../../components/NoticeAlert";
 import { CodeMirrorQueryEditor, type StatementExecutionStatus } from "../../../../components/codemirror/CodeMirrorQueryEditor";
 import { formatBasicSql, splitSqlStatementsWithRanges } from "../../../../components/codemirror/sqlCompletion";
@@ -173,6 +175,20 @@ export function SoqlExecutorWorkspace({
   });
   // 保存常用 SQL 弹窗状态。
   const [saveSqlModalOpen, setSaveSqlModalOpen] = useState(false);
+  // 当前结果集导出弹窗状态。
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  // 自定义异步确认弹窗状态（替代原生 window.confirm）。
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+
+  // 打开自定义确认弹窗并返回 Promise<boolean>。
+  function requestConfirm(message: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      setConfirmState({ message, resolve });
+    });
+  }
   // 编辑已保存 SQL 条目（为空表示新建）。
   const [editingSavedSql, setEditingSavedSql] = useState<SavedSqlQuery | null>(null);
   // 已保存 SQL 检索库弹窗状态。
@@ -416,10 +432,10 @@ export function SoqlExecutorWorkspace({
   }
 
   // 切换当前控制台 Tab 绑定的数据源。
-  function handleChangeTabSource(nextSourceId: string) {
+  async function handleChangeTabSource(nextSourceId: string) {
     if (!activeTab || !nextSourceId || nextSourceId === effectiveSourceId) return;
     if (txStatus.inTransaction) {
-      const confirmed = window.confirm("当前控制台存在未提交事务，切换数据源将自动回滚未提交变更。是否继续？");
+      const confirmed = await requestConfirm("当前控制台存在未提交事务，切换数据源将自动回滚未提交变更。是否继续？");
       if (!confirmed) return;
       void api.closeConsoleSession(activeTab.id).catch(() => {});
     }
@@ -626,7 +642,7 @@ export function SoqlExecutorWorkspace({
       );
       if (guarded.status === "confirmation_required") {
         const reason = String(guarded.guardDecision?.reason || "检测到高危 SQL 操作，是否继续执行？");
-        const confirmed = window.confirm(`${reason}\n\n待执行语句：\n${executeSoql}`);
+        const confirmed = await requestConfirm(`${reason}\n\n待执行语句：\n${executeSoql}`);
         if (!confirmed) {
           if (statementIndex !== undefined) {
             setStatementStatuses({ [statementIndex]: "idle" });
@@ -854,7 +870,7 @@ export function SoqlExecutorWorkspace({
 
           if (guarded.status === "confirmation_required") {
             const reason = String(guarded.guardDecision?.reason || "检测到高危 SQL 操作，是否继续执行？");
-            const confirmed = window.confirm(`${reason}\n\n待执行语句：\n${executeStmtSql}`);
+            const confirmed = await requestConfirm(`${reason}\n\n待执行语句：\n${executeStmtSql}`);
             if (!confirmed) {
               setStatementStatuses((prev) => ({ ...prev, [stmt.index]: "idle" }));
               patchActiveTab((tab) => ({
@@ -1496,73 +1512,6 @@ export function SoqlExecutorWorkspace({
                   ))}
                 </div>
               )}
-              {(() => {
-                if (activeTab.consoleMode === "diff" || bottomView !== "result") return null;
-                const activeBlock = multiResultSets[activeResultSetIndex];
-                const stmtIdx = activeBlock?.statementIndex ?? 0;
-                const targetResult = activeBlock?.result || activeTab.result;
-                const sql = activeBlock?.sql || activeTab.soqlDraft;
-                const editability = resolveConsoleResultEditability(
-                  sql,
-                  targetResult,
-                  objectDescribeMap,
-                  driver.gridAdapter
-                );
-                const draft = draftsByStatement[stmtIdx];
-                const dirtyCount =
-                  (draft?.dirtyCellKeys.length || 0) + (draft?.pendingDeleteRecordIds.length || 0);
-                const selectedIds = selectedRowIdsByStatement[stmtIdx] || activeTab.selectedRecordIds;
-
-                return (
-                  <div className="ml-2 flex items-center gap-1.5">
-                    {editability.editable ? (
-                      <>
-                        <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10.5px] text-sky-700">
-                          可编辑
-                        </span>
-                        {selectedIds.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-xs text-rose-600"
-                            onClick={() => handleBlockToggleDelete(stmtIdx)}
-                            title="标记或取消标记选中行为待删除"
-                          >
-                            <Trash2 size={11} />
-                            <span>删行 ({selectedIds.length})</span>
-                          </button>
-                        )}
-                        {dirtyCount > 0 && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-xs"
-                              onClick={() => handleDiscardBlockChanges(stmtIdx)}
-                            >
-                              <RotateCcw size={11} />
-                              <span>放弃</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-xs"
-                              onClick={() => void handleSaveBlockChanges(stmtIdx)}
-                            >
-                              <Save size={11} />
-                              <span>保存 ({dirtyCount})</span>
-                            </button>
-                          </>
-                        )}
-                      </>
-                    ) : targetResult.records.length > 0 ? (
-                      <span
-                        className="rounded bg-base-200 px-1.5 py-0.5 text-[10.5px] text-neutral/60"
-                        title={editability.readonlyReason}
-                      >
-                        只读
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })()}
               <div className="flex-1" />
               <button
                 className="btn btn-circle btn-ghost btn-xs"
@@ -1572,6 +1521,44 @@ export function SoqlExecutorWorkspace({
                 <X size={12} />
               </button>
             </div>
+
+            {/* 统一 DataGrid 顶部工具条：仅在单结果网格视图下展示，与数据查询页完全一致。 */}
+            {bottomView === "result" && activeTab.consoleMode !== "diff" && (() => {
+              const activeBlock = multiResultSets[activeResultSetIndex];
+              const stmtIdx = activeBlock?.statementIndex ?? 0;
+              const targetResult = activeBlock?.result || activeTab.result;
+              const sql = activeBlock?.sql || activeTab.soqlDraft;
+              const editability = resolveConsoleResultEditability(
+                sql,
+                targetResult,
+                objectDescribeMap,
+                driver.gridAdapter
+              );
+              const draft = draftsByStatement[stmtIdx];
+              const dirtyCount =
+                (draft?.dirtyCellKeys.length || 0) + (draft?.pendingDeleteRecordIds.length || 0);
+              const selectedIds = selectedRowIdsByStatement[stmtIdx] || activeTab.selectedRecordIds;
+
+              return (
+                <DataGridToolbar
+                  loading={activeTab.loading}
+                  onRefresh={() => void executeCurrentOrSelected()}
+                  refreshTitle="重新执行当前 SQL"
+                  rowCountLabel={`共 ${targetResult.records.length} 行`}
+                  readOnly={!editability.editable}
+                  readOnlyReason={editability.readonlyReason}
+                  onDeleteSelected={editability.editable ? () => handleBlockToggleDelete(stmtIdx) : undefined}
+                  selectedCount={selectedIds.length}
+                  dirtyCount={dirtyCount}
+                  onPreviewChanges={editability.editable ? () => void handleSaveBlockChanges(stmtIdx) : undefined}
+                  onDiscardChanges={editability.editable ? () => handleDiscardBlockChanges(stmtIdx) : undefined}
+                  onSaveChanges={editability.editable ? () => void handleSaveBlockChanges(stmtIdx) : undefined}
+                  onExport={() => setExportModalOpen(true)}
+                  exportDisabled={!effectiveSourceId || targetResult.records.length === 0}
+                  exportTitle="导出当前查询结果"
+                />
+              );
+            })()}
 
             {/* 底部结果内容区。 */}
             <div className="min-h-0 flex-1">
@@ -1778,6 +1765,62 @@ export function SoqlExecutorWorkspace({
           setSaveSqlModalOpen(true);
         }}
       />
+      <DataExportModal
+        open={exportModalOpen}
+        sourceId={effectiveSourceId}
+        objectName={extractPrimaryObjectName(
+          multiResultSets[activeResultSetIndex]?.sql || activeTab.soqlDraft
+        )}
+        sql={
+          multiResultSets[activeResultSetIndex]?.result?.executedSql ||
+          multiResultSets[activeResultSetIndex]?.sql ||
+          activeTab.soqlDraft
+        }
+        onClose={() => setExportModalOpen(false)}
+        onShowMessage={() => {}}
+      />
+      {/* 自定义异步确认弹窗：用于高危 SQL 二次确认与事务切换确认。 */}
+      {confirmState && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/25 backdrop-blur-[2px]"
+          onClick={() => {
+            confirmState.resolve(false);
+            setConfirmState(null);
+          }}
+        >
+          <div
+            className="w-[440px] max-w-[92vw] rounded-2xl border border-base-300 bg-base-100 p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h4 className="text-[14px] font-semibold text-neutral">操作确认</h4>
+            <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-base-200/70 p-2.5 font-sans text-[12px] leading-relaxed text-neutral/85">
+              {confirmState.message}
+            </pre>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm rounded-lg"
+                onClick={() => {
+                  confirmState.resolve(false);
+                  setConfirmState(null);
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm rounded-lg"
+                onClick={() => {
+                  confirmState.resolve(true);
+                  setConfirmState(null);
+                }}
+              >
+                确认继续
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

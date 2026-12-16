@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpDown, Filter, PanelRightOpen, Play, Plus, RefreshCw, ScrollText, Search, Trash2, X } from "lucide-react";
+import { ArrowUpDown, Filter, Play, Plus, RefreshCw, Search, X } from "lucide-react";
 import { ContextMenu, type ContextMenuEntry } from "../../../../components/ContextMenu";
 import { DataGrid } from "../../../../components/DataGrid";
-import { QueryPaginationToolbar } from "../../../../components/DataGrid/components/QueryPaginationToolbar";
+import { DataGridToolbar } from "../../../../components/DataGrid/components/toolbar";
+import { DataExportModal } from "../../../data-export/DataExportModal";
 import { NoticeAlert } from "../../../../components/NoticeAlert";
 import { SoqlMonacoEditor } from "../../../../components/SoqlMonacoEditor";
 import { api } from "../../../../api";
@@ -387,8 +388,11 @@ function QueryBar({
   // 刷新草稿：切换对象 Tab 时从 store 值重置草稿，并同步清理计时器。
   useEffect(() => {
     clearTimers(); // 先取消旧 Tab 的防抖回写，避免写入新 Tab。
-    setWhereDraft(activeTab.whereClause);
-    setSortDraft(activeTab.sortClause || (activeTab.sortField ? `${activeTab.sortField} ${activeTab.sortDirection}` : ""));
+    const timer = window.setTimeout(() => {
+      setWhereDraft(activeTab.whereClause);
+      setSortDraft(activeTab.sortClause || (activeTab.sortField ? `${activeTab.sortField} ${activeTab.sortDirection}` : ""));
+    }, 0);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab.objectName]);
 
@@ -724,6 +728,8 @@ export function DataQueryTabPane({
 }: DataQueryTabPaneProps) {
   // 根据数据源类型切换查询栏布局（MySQL 使用 SQL 手工排序表达式）。
   const isMysqlSource = (selectedSourceType || "salesforce").toLowerCase() === "mysql";
+  // 数据导出弹窗开关。
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   // MySQL 结果集可更新性：从当前执行 SQL 与 describe 中保守推导编辑能力。
   const mysqlResultUpdateCapability = useMemo(
     () =>
@@ -1485,111 +1491,55 @@ export function DataQueryTabPane({
 
           {/* 左侧主内容区：工具栏 + 查询栏 + 表格 + 日志。 */}
           <div className="flex min-w-0 flex-1 flex-col">
-            {/* 顶部工具栏背景：默认白色；如果数据源设置颜色，则整条按钮区域显示该颜色。 */}
-            <div className="border-b border-base-300 px-3 py-1 overflow-x-auto" style={{ backgroundColor: toolbarBackgroundColor }}>
-              <div className="flex flex-row items-center gap-1 min-w-max">
-                <QueryPaginationToolbar
-                  totalSize={activeTab.result.totalSize}
-                  loadedRowCount={activeTab.result.records.length}
-                  pageSize={activeTab.limit}
-                  currentOffset={currentResultOffset}
-                  onPageSizeChange={handlePageSizeChange}
-                  onPageNavigate={handlePageNavigate}
-                />
-                {/* 分割线：拉满工具栏可视高度，并贴住上下边缘。 */}
-                <div className="-my-1 mx-0.5 w-px self-stretch bg-base-300/80" />
-                <ToolbarActionButton
-                  className={toolbarIconButtonClassName}
-                  disabled={activeTab.loading || Boolean(mysqlResultReadonlyReason)}
-                  title={mysqlResultReadonlyReason || "新建记录"}
-                  ariaLabel="新建记录"
-                  onClick={onCreateRecord}
-                >
-                  <Plus size={15} />
-                </ToolbarActionButton>
-                <ToolbarActionButton
-                  className={toolbarDangerButtonClassName}
-                  disabled={activeTab.loading || activeTab.selectedRecordIds.length === 0 || Boolean(mysqlResultReadonlyReason)}
-                  title={mysqlResultReadonlyReason || `删除选中（${activeTab.selectedRecordIds.length}）`}
-                  ariaLabel={`删除选中（${activeTab.selectedRecordIds.length}）`}
-                  onClick={onDeleteCheckedRecords}
-                >
-                  <Trash2 size={15} />
-                </ToolbarActionButton>
-                <ToolbarActionButton
-                  className={applyButtonClassName}
-                  disabled={activeTab.loading || !hasPendingChanges || Boolean(mysqlApplyDisabledReason)}
-                  title={mysqlApplyDisabledReason || "执行更新"}
-                  ariaLabel="执行更新"
-                  onClick={() => void handleApplyPendingChangesClick()}
-                >
-                  <Play size={15} />
-                </ToolbarActionButton>
-                <ToolbarActionButton
-                  className={toolbarIconButtonClassName}
-                  disabled={activeTab.loading}
-                  title="刷新当前查询"
-                  ariaLabel="刷新当前查询"
-                  onClick={handleRefreshCurrentQuery}
-                >
-                  <RefreshCw size={15} />
-                </ToolbarActionButton>
-                {/* 分组分隔线：将刷新动作与后续面板切换动作分开。 */}
-                <div className="-my-1 mx-0.5 w-px self-stretch bg-base-300/80" />
-                <ToolbarActionButton
-                  className={activeTab.showQueryBar ? toolbarActiveButtonClassName : toolbarIconButtonClassName}
-                  disabled={activeTab.loading}
-                  title={activeTab.showQueryBar ? "隐藏查询栏" : "显示查询栏"}
-                  ariaLabel={activeTab.showQueryBar ? "隐藏查询栏" : "显示查询栏"}
-                  onClick={onToggleQueryBar}
-                >
-                  <Search size={15} />
-                </ToolbarActionButton>
-                {isMysqlSource ? (
-                  <>
-                    {/* MySQL DDL 抽屉按钮：点击同按钮可关闭，再次点击可打开。 */}
-                    <ToolbarActionButton
-                      className={activeTab.showDrawer && activeDrawerView === "mysql-ddl" ? toolbarActiveButtonClassName : toolbarIconButtonClassName}
-                      disabled={activeTab.loading}
-                      title={activeTab.showDrawer && activeDrawerView === "mysql-ddl" ? "隐藏 DDL" : "显示 DDL"}
-                      ariaLabel={activeTab.showDrawer && activeDrawerView === "mysql-ddl" ? "隐藏 DDL" : "显示 DDL"}
-                      onClick={() => onToggleDrawer("mysql-ddl")}
-                    >
-                      <span className="text-[11px] font-semibold leading-none">DDL</span>
-                    </ToolbarActionButton>
-                    {/* MySQL 字段抽屉按钮：参考 Salesforce“字段与SOQL”中的字段勾选能力。 */}
-                    <ToolbarActionButton
-                      className={activeTab.showDrawer && activeDrawerView === "mysql-fields" ? toolbarActiveButtonClassName : toolbarIconButtonClassName}
-                      disabled={activeTab.loading}
-                      title={activeTab.showDrawer && activeDrawerView === "mysql-fields" ? "隐藏字段抽屉" : "显示字段抽屉"}
-                      ariaLabel={activeTab.showDrawer && activeDrawerView === "mysql-fields" ? "隐藏字段抽屉" : "显示字段抽屉"}
-                      onClick={() => onToggleDrawer("mysql-fields")}
-                    >
-                      <span className="text-[11px] font-semibold leading-none">FIELD</span>
-                    </ToolbarActionButton>
-                  </>
-                ) : (
-                  <ToolbarActionButton
-                    className={activeTab.showDrawer ? toolbarActiveButtonClassName : toolbarIconButtonClassName}
-                    disabled={activeTab.loading}
-                    title={activeTab.showDrawer ? "隐藏字段与 SOQL" : "显示字段与 SOQL"}
-                    ariaLabel={activeTab.showDrawer ? "隐藏字段与 SOQL" : "显示字段与 SOQL"}
-                    onClick={() => onToggleDrawer("salesforce")}
-                  >
-                    <PanelRightOpen size={15} />
-                  </ToolbarActionButton>
-                )}
-                <ToolbarActionButton
-                  className={activeTab.showLogs ? toolbarActiveButtonClassName : toolbarIconButtonClassName}
-                  disabled={activeTab.loading}
-                  title={activeTab.showLogs ? "隐藏日志" : "显示日志"}
-                  ariaLabel={activeTab.showLogs ? "隐藏日志" : "显示日志"}
-                  onClick={onToggleLogs}
-                >
-                  <ScrollText size={15} />
-                </ToolbarActionButton>
-              </div>
-            </div>
+            {/* 统一 DataGrid 顶部工具条：严格按「分页/刷新 | 行操作 | 变更提交 | 筛选/导出 | 结构/面板」分组。 */}
+            <DataGridToolbar
+              loading={activeTab.loading}
+              backgroundColor={toolbarBackgroundColor}
+              onRefresh={handleRefreshCurrentQuery}
+              refreshTitle="刷新当前查询"
+              pagination={{
+                totalSize: activeTab.result.totalSize,
+                loadedRowCount: activeTab.result.records.length,
+                pageSize: activeTab.limit,
+                currentOffset: currentResultOffset,
+                onPageSizeChange: handlePageSizeChange,
+                onPageNavigate: handlePageNavigate
+              }}
+              readOnly={Boolean(mysqlResultReadonlyReason)}
+              readOnlyReason={mysqlResultReadonlyReason}
+              onCreateRow={onCreateRecord}
+              onDeleteSelected={onDeleteCheckedRecords}
+              selectedCount={activeTab.selectedRecordIds.length}
+              dirtyCount={activeTab.dirtyCellKeys.length + pendingDeleteRecordIds.length}
+              onPreviewChanges={isMysqlSource ? () => void handleApplyPendingChangesClick() : undefined}
+              onDiscardChanges={handleDiscardPendingChangesOnly}
+              onSaveChanges={() => void handleApplyPendingChangesClick()}
+              saveDisabledReason={mysqlApplyDisabledReason}
+              filterVisible={activeTab.showQueryBar}
+              onToggleFilter={onToggleQueryBar}
+              onExport={() => setExportModalOpen(true)}
+              exportDisabled={!selectedSourceId || activeTab.result.records.length === 0}
+              exportTitle="导出当前查询数据"
+              showDdlButton={isMysqlSource}
+              ddlActive={activeTab.showDrawer && activeDrawerView === "mysql-ddl"}
+              ddlTitle={activeTab.showDrawer && activeDrawerView === "mysql-ddl" ? "隐藏表结构 DDL" : "查看表结构 DDL"}
+              onToggleDdl={() => onToggleDrawer("mysql-ddl")}
+              showFieldsButton={true}
+              fieldsActive={
+                isMysqlSource
+                  ? activeTab.showDrawer && activeDrawerView === "mysql-fields"
+                  : activeTab.showDrawer
+              }
+              fieldsTitle={
+                isMysqlSource
+                  ? (activeTab.showDrawer && activeDrawerView === "mysql-fields" ? "隐藏字段列表" : "显示字段列表")
+                  : (activeTab.showDrawer ? "隐藏字段与 SOQL" : "显示字段与 SOQL")
+              }
+              onToggleFields={() => onToggleDrawer(isMysqlSource ? "mysql-fields" : "salesforce")}
+              showLogsButton={true}
+              logsActive={activeTab.showLogs}
+              onToggleLogs={onToggleLogs}
+            />
 
             {/* MySQL 只读原因条：在用户进入编辑前就明确解释为什么当前结果集不能改。 */}
             {mysqlResultReadonlyReason && (
@@ -1974,6 +1924,14 @@ export function DataQueryTabPane({
       )}
 
       {modalPortalRoot && mysqlMutationPreviewModal && createPortal(mysqlMutationPreviewModal, modalPortalRoot)}
+      <DataExportModal
+        open={exportModalOpen}
+        sourceId={selectedSourceId}
+        objectName={activeTab?.objectName || ""}
+        sql={activeTab?.result.executedSql || activeTab?.currentSoql || ""}
+        onClose={() => setExportModalOpen(false)}
+        onShowMessage={() => {}}
+      />
     </>
   );
 }
