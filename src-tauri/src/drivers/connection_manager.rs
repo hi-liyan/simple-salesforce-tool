@@ -86,10 +86,7 @@ impl ConnectionManager {
         let old_pool = {
             let mut guard = self.mysql_pools.lock().await;
             guard
-                .insert(
-                    source_id.to_string(),
-                    CachedMySqlPool { config_hash, pool },
-                )
+                .insert(source_id.to_string(), CachedMySqlPool { config_hash, pool })
                 .map(|item| item.pool)
         };
         if let Some(old) = old_pool {
@@ -225,10 +222,11 @@ impl ConnectionManager {
 /// 安全回滚并释放会话持有的物理连接。
 async fn rollback_and_release_session(mut session: ConsoleTxSession) {
     if let Some(mut conn) = session.conn.take() {
+        // 行内注释：事务控制语句直接传 &str 给 Executor::execute 走文本协议 COM_QUERY，防止 MySQL 1295 错误。
         if session.in_transaction {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            let _ = sqlx::Executor::execute(&mut *conn, "ROLLBACK").await;
         }
-        let _ = sqlx::query("SET autocommit = 1").execute(&mut *conn).await;
+        let _ = sqlx::Executor::execute(&mut *conn, "SET autocommit = 1").await;
         drop(conn);
     }
 }

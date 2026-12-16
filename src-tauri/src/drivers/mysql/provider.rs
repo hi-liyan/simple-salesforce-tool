@@ -342,8 +342,9 @@ impl MySqlProvider {
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
             let view_name = decode_row_string(&row, 0usize, "视图名")?;
-            let view_comment = decode_optional_row_string(&row, 1usize)
-                .and_then(|comment| (!comment.trim().is_empty() && comment != "VIEW").then_some(comment));
+            let view_comment = decode_optional_row_string(&row, 1usize).and_then(|comment| {
+                (!comment.trim().is_empty() && comment != "VIEW").then_some(comment)
+            });
             items.push(SalesforceObject {
                 name: view_name.clone(),
                 label: view_name,
@@ -754,8 +755,8 @@ impl MySqlProvider {
         };
         let inferred_column_types = build_column_type_map_from_describe(describe);
         // 仅 SELECT / WITH 分页查询额外统计真实总数，避免 SHOW/EXPLAIN 等语句被子查询包装报错。
-        let has_paginated_clause =
-            supports_total_count_rewrite(trimmed_query) && has_top_level_limit_or_offset(trimmed_query);
+        let has_paginated_clause = supports_total_count_rewrite(trimmed_query)
+            && has_top_level_limit_or_offset(trimmed_query);
         let mut executed_sql_parts: Vec<String> = Vec::new();
         let total_size = if has_paginated_clause {
             let count_query = build_total_count_query(trimmed_query);
@@ -835,42 +836,66 @@ impl MySqlProvider {
         let action = classify_console_sql(trimmed);
         let result = match action {
             ConsoleSqlAction::Begin => {
-                ensure_session_transaction_started(&pool, &mut session).await?;
-                Ok(empty_affected_result(0))
+                // 行内注释：避免提前 ? 返回导致已 take 的会话丢失（事务模式会回退为默认 Auto）。
+                match ensure_session_transaction_started(&pool, &mut session).await {
+                    Ok(()) => Ok(empty_affected_result(0)),
+                    Err(err) => Err(err),
+                }
             }
             ConsoleSqlAction::Commit => {
                 if session.in_transaction {
+                    let mut commit_err: Option<AppError> = None;
                     if let Some(conn) = session.conn.as_mut() {
-                        sqlx::query("COMMIT")
-                            .execute(&mut **conn)
-                            .await
-                            .map_err(|err| AppError::Db(format!("提交 MySQL 事务失败: {err}")))?;
-                        let _ = sqlx::query("SET autocommit = 1").execute(&mut **conn).await;
+                        // 行内注释：直接传 &str 给 Executor::execute 走文本协议 COM_QUERY，避免 MySQL 1295 错误。
+                        if let Err(err) = sqlx::Executor::execute(&mut **conn, "COMMIT").await {
+                            commit_err = Some(AppError::Db(format!("提交 MySQL 事务失败: {err}")));
+                        } else {
+                            let _ =
+                                sqlx::Executor::execute(&mut **conn, "SET autocommit = 1").await;
+                        }
                     }
-                    session.in_transaction = false;
-                    session.uncommitted_sqls.clear();
-                    session.conn = None;
+                    if let Some(err) = commit_err {
+                        Err(err)
+                    } else {
+                        session.in_transaction = false;
+                        session.uncommitted_sqls.clear();
+                        session.conn = None;
+                        Ok(empty_affected_result(0))
+                    }
+                } else {
+                    Ok(empty_affected_result(0))
                 }
-                Ok(empty_affected_result(0))
             }
             ConsoleSqlAction::Rollback => {
                 if session.in_transaction {
+                    let mut rollback_err: Option<AppError> = None;
                     if let Some(conn) = session.conn.as_mut() {
-                        sqlx::query("ROLLBACK")
-                            .execute(&mut **conn)
-                            .await
-                            .map_err(|err| AppError::Db(format!("回滚 MySQL 事务失败: {err}")))?;
-                        let _ = sqlx::query("SET autocommit = 1").execute(&mut **conn).await;
+                        // 行内注释：直接传 &str 给 Executor::execute 走文本协议 COM_QUERY，避免 MySQL 1295 错误。
+                        if let Err(err) = sqlx::Executor::execute(&mut **conn, "ROLLBACK").await {
+                            rollback_err =
+                                Some(AppError::Db(format!("回滚 MySQL 事务失败: {err}")));
+                        } else {
+                            let _ =
+                                sqlx::Executor::execute(&mut **conn, "SET autocommit = 1").await;
+                        }
                     }
-                    session.in_transaction = false;
-                    session.uncommitted_sqls.clear();
-                    session.conn = None;
+                    if let Some(err) = rollback_err {
+                        Err(err)
+                    } else {
+                        session.in_transaction = false;
+                        session.uncommitted_sqls.clear();
+                        session.conn = None;
+                        Ok(empty_affected_result(0))
+                    }
+                } else {
+                    Ok(empty_affected_result(0))
                 }
-                Ok(empty_affected_result(0))
             }
             ConsoleSqlAction::Ddl => {
                 if let Some(conn) = session.conn.as_mut() {
-                    let res = execute_query_on_executor(&mut **conn, &pool, &config, trimmed, describe).await;
+                    let res =
+                        execute_query_on_executor(&mut **conn, &pool, &config, trimmed, describe)
+                            .await;
                     session.in_transaction = false;
                     session.uncommitted_sqls.clear();
                     res
@@ -881,7 +906,8 @@ impl MySqlProvider {
             ConsoleSqlAction::ReadOnly => {
                 if session.in_transaction {
                     if let Some(conn) = session.conn.as_mut() {
-                        execute_query_on_executor(&mut **conn, &pool, &config, trimmed, describe).await
+                        execute_query_on_executor(&mut **conn, &pool, &config, trimmed, describe)
+                            .await
                     } else {
                         execute_query_on_executor(&pool, &pool, &config, trimmed, describe).await
                     }
@@ -892,13 +918,25 @@ impl MySqlProvider {
             ConsoleSqlAction::Write => {
                 let should_tx = match session.mode {
                     TransactionMode::Manual => true,
-                    TransactionMode::Smart => session.in_transaction || !matches!(action, ConsoleSqlAction::ReadOnly),
+                    TransactionMode::Smart => {
+                        session.in_transaction || !matches!(action, ConsoleSqlAction::ReadOnly)
+                    }
                     TransactionMode::Auto => session.in_transaction,
                 };
                 if should_tx {
-                    ensure_session_transaction_started(&pool, &mut session).await?;
-                    if let Some(conn) = session.conn.as_mut() {
-                        let res = execute_query_on_executor(&mut **conn, &pool, &config, trimmed, describe).await;
+                    // 行内注释：开启事务失败时必须保留 session 并归还给管理器，禁止提前 ? 丢失 Manual 模式。
+                    if let Err(err) = ensure_session_transaction_started(&pool, &mut session).await
+                    {
+                        Err(err)
+                    } else if let Some(conn) = session.conn.as_mut() {
+                        let res = execute_query_on_executor(
+                            &mut **conn,
+                            &pool,
+                            &config,
+                            trimmed,
+                            describe,
+                        )
+                        .await;
                         if res.is_ok() {
                             push_uncommitted_sql_summary(&mut session.uncommitted_sqls, trimmed);
                         }
@@ -912,7 +950,9 @@ impl MySqlProvider {
             }
         };
 
-        manager.put_console_session(session_id.to_string(), session).await;
+        manager
+            .put_console_session(session_id.to_string(), session)
+            .await;
         result
     }
 
@@ -953,7 +993,9 @@ impl MySqlProvider {
             .await;
         session.mode = mode;
         let status = session.to_status(session_id);
-        manager.put_console_session(session_id.to_string(), session).await;
+        manager
+            .put_console_session(session_id.to_string(), session)
+            .await;
         Ok(status)
     }
 
@@ -983,7 +1025,9 @@ impl MySqlProvider {
             session.conn = None;
         }
         let status = session.to_status(session_id);
-        manager.put_console_session(session_id.to_string(), session).await;
+        manager
+            .put_console_session(session_id.to_string(), session)
+            .await;
         Ok(status)
     }
 
@@ -1013,7 +1057,9 @@ impl MySqlProvider {
             session.conn = None;
         }
         let status = session.to_status(session_id);
-        manager.put_console_session(session_id.to_string(), session).await;
+        manager
+            .put_console_session(session_id.to_string(), session)
+            .await;
         Ok(status)
     }
 
@@ -1696,7 +1742,10 @@ async fn resolve_table_and_primary_key(
 }
 
 /// 建立 MySQL 连接池；当 `read_only` 为 true 时在物理连接初始化阶段下发会话级只读约束。
-async fn build_mysql_pool(config: &MySqlSourceConfig, read_only: bool) -> Result<MySqlPool, AppError> {
+async fn build_mysql_pool(
+    config: &MySqlSourceConfig,
+    read_only: bool,
+) -> Result<MySqlPool, AppError> {
     let options = MySqlPoolOptions::new()
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(8));
@@ -2242,7 +2291,8 @@ fn row_to_json_record(
                 let total_chars = text.chars().count();
                 if total_chars > MAX_INLINE_CELL_CHARS {
                     let preview: String = text.chars().take(MAX_INLINE_CELL_CHARS).collect();
-                    truncated_fields.insert(name.clone(), Value::Number((total_chars as u64).into()));
+                    truncated_fields
+                        .insert(name.clone(), Value::Number((total_chars as u64).into()));
                     Value::String(format!("{preview}…"))
                 } else {
                     Value::String(text)
@@ -2253,7 +2303,10 @@ fn row_to_json_record(
         item.insert(name, final_value);
     }
     if !truncated_fields.is_empty() {
-        item.insert("__truncatedFields".to_string(), Value::Object(truncated_fields));
+        item.insert(
+            "__truncatedFields".to_string(),
+            Value::Object(truncated_fields),
+        );
     }
     item
 }
@@ -2760,7 +2813,11 @@ fn value_to_string(value: &Value) -> String {
 }
 
 /// 读取指定列并统一解码为字符串：兼容 VARCHAR/VARBINARY 等差异返回类型。
-pub(crate) fn decode_row_string(row: &MySqlRow, index: usize, label: &str) -> Result<String, AppError> {
+pub(crate) fn decode_row_string(
+    row: &MySqlRow,
+    index: usize,
+    label: &str,
+) -> Result<String, AppError> {
     if let Ok(value) = row.try_get::<String, _>(index) {
         return Ok(value);
     }
@@ -2897,7 +2954,9 @@ fn build_mysql_result_edit_meta(
             source_table: table_name,
             primary_key_fields: pk_fields,
             editable: false,
-            readonly_reason: Some("当前语句包含多表关联、分组或去重，无法定位单表行更新，已设为只读。".to_string()),
+            readonly_reason: Some(
+                "当前语句包含多表关联、分组或去重，无法定位单表行更新，已设为只读。".to_string(),
+            ),
         };
     }
 
@@ -2915,7 +2974,9 @@ fn build_mysql_result_edit_meta(
             source_table: Some(table),
             primary_key_fields: Vec::new(),
             editable: false,
-            readonly_reason: Some("当前表缺少单列主键，无法安全定位行更新，已设为只读。".to_string()),
+            readonly_reason: Some(
+                "当前表缺少单列主键，无法安全定位行更新，已设为只读。".to_string(),
+            ),
         };
     };
 
@@ -2979,12 +3040,11 @@ async fn ensure_session_transaction_started(
     }
     if !session.in_transaction {
         if let Some(conn) = session.conn.as_mut() {
-            sqlx::query("SET autocommit = 0")
-                .execute(&mut **conn)
+            // 行内注释：事务控制语句直接传 &str 给 Executor::execute 走文本协议 COM_QUERY，避免 MySQL 1295 预处理协议限制。
+            sqlx::Executor::execute(&mut **conn, "SET autocommit = 0")
                 .await
                 .map_err(|error| AppError::Db(format!("关闭 MySQL 自动提交失败: {error}")))?;
-            sqlx::query("START TRANSACTION")
-                .execute(&mut **conn)
+            sqlx::Executor::execute(&mut **conn, "START TRANSACTION")
                 .await
                 .map_err(|error| AppError::Db(format!("开启 MySQL 事务失败: {error}")))?;
             session.in_transaction = true;
@@ -3155,10 +3215,8 @@ mod tests {
 
     #[test]
     fn build_update_preview_sql_returns_none_when_no_mutable_fields() {
-        let normalized = normalize_update_values(
-            build_values(&[("Id", json!("A-100"))]),
-            "order_id",
-        );
+        let normalized =
+            normalize_update_values(build_values(&[("Id", json!("A-100"))]), "order_id");
         let sql = build_update_preview_sql("orders", "order_id", "A-100", normalized)
             .expect("无可更新字段时也不应报错");
 
