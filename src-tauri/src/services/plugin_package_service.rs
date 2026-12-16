@@ -94,10 +94,7 @@ impl<'a> PluginPackageService<'a> {
     }
 
     /// 校验并预览 `.sstplugin` 压缩包（不落盘），提取 `manifest.json` 供用户审批权限。
-    pub fn inspect_package_bytes(
-        &self,
-        bytes: &[u8],
-    ) -> Result<PluginPackageInspection, AppError> {
+    pub fn inspect_package_bytes(&self, bytes: &[u8]) -> Result<PluginPackageInspection, AppError> {
         let package_sha256 = compute_sha256_hex(bytes);
         let package_size_bytes = bytes.len() as u64;
         let mut archive = ZipArchive::new(Cursor::new(bytes))
@@ -122,16 +119,13 @@ impl<'a> PluginPackageService<'a> {
     }
 
     /// 安装或升级 `.sstplugin` 插件包到 `{plugins_root}/{plugin_id}/` 并写入 SQLite。
-    pub fn install_package_bytes(
-        &self,
-        bytes: &[u8],
-    ) -> Result<InstalledPluginRecord, AppError> {
+    pub fn install_package_bytes(&self, bytes: &[u8]) -> Result<InstalledPluginRecord, AppError> {
         let inspection = self.inspect_package_bytes(bytes)?;
         let manifest = &inspection.manifest;
         let target_dir = self.plugins_root.join(&manifest.id);
-        let staging_dir = self
-            .plugins_root
-            .join(format!(".staging-{}-{}", manifest.id, uuid::Uuid::new_v4()));
+        let staging_dir =
+            self.plugins_root
+                .join(format!(".staging-{}-{}", manifest.id, uuid::Uuid::new_v4()));
 
         fs::create_dir_all(&self.plugins_root)
             .map_err(|e| AppError::Biz(format!("创建插件根目录失败: {e}")))?;
@@ -270,9 +264,7 @@ impl<'a> PluginPackageService<'a> {
             .map_err(|_| AppError::Biz(format!("插件资源不存在: {asset_rel_path}")))?;
 
         if !target_path.starts_with(&root_dir) {
-            return Err(AppError::Biz(
-                "禁止访问插件安装目录之外的资源".to_string(),
-            ));
+            return Err(AppError::Biz("禁止访问插件安装目录之外的资源".to_string()));
         }
 
         let bytes =
@@ -316,9 +308,7 @@ fn validate_manifest(
     let clean_entry = sanitize_zip_entry_path(&manifest.entry)?;
     let entry_key = clean_entry.to_string_lossy().replace('\\', "/");
     if archive.by_name(&entry_key).is_err() {
-        return Err(AppError::Biz(format!(
-            "插件包缺少入口文件: {entry_key}"
-        )));
+        return Err(AppError::Biz(format!("插件包缺少入口文件: {entry_key}")));
     }
     Ok(())
 }
@@ -335,9 +325,7 @@ fn sanitize_zip_entry_path(raw: &str) -> Result<PathBuf, AppError> {
             Component::Normal(part) => out.push(part),
             Component::CurDir => {}
             _ => {
-                return Err(AppError::Biz(format!(
-                    "检测到非法插件资源路径: {raw}"
-                )));
+                return Err(AppError::Biz(format!("检测到非法插件资源路径: {raw}")));
             }
         }
     }
@@ -406,8 +394,7 @@ mod tests {
     #[test]
     fn inspects_installs_toggles_reads_asset_and_uninstalls_sstplugin() {
         let storage = Storage::open_test().unwrap();
-        let root =
-            std::env::temp_dir().join(format!("sstplugin-test-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("sstplugin-test-{}", uuid::Uuid::new_v4()));
         let service = PluginPackageService::new(&storage, root.clone());
 
         let pkg_v1 = build_sample_sstplugin_bytes("com.example.demo", "1.0.0");

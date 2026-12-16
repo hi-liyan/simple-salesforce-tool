@@ -1,0 +1,14 @@
+# 约束新增代码统一使用全局单例右键菜单 useContextMenu / openContextMenu。
+# 避免各业务模块继续引入旧版 ContextMenu.tsx 造成样式与交互割裂。
+id: ts-prefer-unified-context-menu
+language: tsx
+files:
+  - src/features/**/*.tsx
+  - src/plugins/**/*.tsx
+rule:
+  pattern: import { $$$ } from "$PATH"
+  has:
+    pattern: $PATH
+    regex: /ContextMenu$
+message: "请使用项目统一的全局右键菜单 src/components/context-menu（useContextMenu / openContextMenu），避免引入旧版 ContextMenu 组件。"
+severity: warning

@@ -5,17 +5,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
+use super::window_commands::open_url_with_system_browser;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
 use crate::models::{
-    MutationExecutionResult,
-    MutationPreviewSqlItem, RecordUpdatePayload,
-    SalesforceSource,
+    MutationExecutionResult, MutationPreviewSqlItem, RecordUpdatePayload, SalesforceSource,
 };
 use crate::providers::provider_for_source;
 use crate::sf_cli;
-use super::window_commands::open_url_with_system_browser;
 
 /// 写系统日志的统一入口。
 /// 说明:日志写入失败不应影响主流程,因此这里吞掉错误。
@@ -32,15 +30,7 @@ pub(super) fn write_system_log(
 ) {
     let _ = state.storage.write(|connection| {
         db::insert_system_log(
-            connection,
-            level,
-            category,
-            action,
-            source_id,
-            target,
-            success,
-            message,
-            detail,
+            connection, level, category, action, source_id, target, success, message, detail,
         )
     });
 }
@@ -168,7 +158,10 @@ pub(super) fn fallback_mysql_log_detail(error: &AppError) -> String {
 }
 
 /// 生成单条日志项标签：例如 update#1。
-pub(super) fn build_mysql_log_item_label(operation_type: &str, operation_index: Option<usize>) -> String {
+pub(super) fn build_mysql_log_item_label(
+    operation_type: &str,
+    operation_index: Option<usize>,
+) -> String {
     match operation_index {
         Some(index) => format!("{operation_type}#{index}"),
         None => operation_type.to_string(),
@@ -176,7 +169,10 @@ pub(super) fn build_mysql_log_item_label(operation_type: &str, operation_index: 
 }
 
 /// 把结构化日志项汇总成可读的执行预览 SQL 文本。
-pub(super) fn build_mysql_log_preview_sql(items: &[MysqlMutationLogDetailItem], fallback_sql: &str) -> String {
+pub(super) fn build_mysql_log_preview_sql(
+    items: &[MysqlMutationLogDetailItem],
+    fallback_sql: &str,
+) -> String {
     if items.is_empty() {
         return fallback_sql.to_string();
     }
@@ -629,8 +625,6 @@ pub(super) async fn refresh_cli_source_token(
 
     result
 }
-
-
 
 /// 构建 frontdoor URL：`{instance}/secur/frontdoor.jsp?sid={token}&retURL={path}`。
 pub(super) fn build_frontdoor_url(source: &SalesforceSource, path: &str) -> String {

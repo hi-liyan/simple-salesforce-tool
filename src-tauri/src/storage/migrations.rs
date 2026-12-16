@@ -353,14 +353,38 @@ fn ensure_legacy_data_sources_columns(tx: &Transaction<'_>) -> Result<(), AppErr
     drop(statement);
 
     let alter_specs = [
-        ("environment", "ALTER TABLE data_sources ADD COLUMN environment TEXT NOT NULL DEFAULT 'default'"),
-        ("color", "ALTER TABLE data_sources ADD COLUMN color TEXT NOT NULL DEFAULT ''"),
-        ("sort_order", "ALTER TABLE data_sources ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"),
-        ("enabled", "ALTER TABLE data_sources ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
-        ("config_json", "ALTER TABLE data_sources ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'"),
-        ("secret_bundle_id", "ALTER TABLE data_sources ADD COLUMN secret_bundle_id TEXT NULL"),
-        ("version", "ALTER TABLE data_sources ADD COLUMN version INTEGER NOT NULL DEFAULT 1"),
-        ("archived_at", "ALTER TABLE data_sources ADD COLUMN archived_at TEXT NULL"),
+        (
+            "environment",
+            "ALTER TABLE data_sources ADD COLUMN environment TEXT NOT NULL DEFAULT 'default'",
+        ),
+        (
+            "color",
+            "ALTER TABLE data_sources ADD COLUMN color TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "sort_order",
+            "ALTER TABLE data_sources ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "enabled",
+            "ALTER TABLE data_sources ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+        ),
+        (
+            "config_json",
+            "ALTER TABLE data_sources ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'",
+        ),
+        (
+            "secret_bundle_id",
+            "ALTER TABLE data_sources ADD COLUMN secret_bundle_id TEXT NULL",
+        ),
+        (
+            "version",
+            "ALTER TABLE data_sources ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+        ),
+        (
+            "archived_at",
+            "ALTER TABLE data_sources ADD COLUMN archived_at TEXT NULL",
+        ),
     ];
 
     for (column, sql) in alter_specs {
@@ -434,7 +458,10 @@ mod tests {
                 )?)
             })
             .unwrap();
-        assert_eq!(kept_name, "KeepMe", "增量迁移必须保留存量数据源，严禁删库归档");
+        assert_eq!(
+            kept_name, "KeepMe",
+            "增量迁移必须保留存量数据源，严禁删库归档"
+        );
 
         let user_version: i64 = storage
             .read(|conn| Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?))

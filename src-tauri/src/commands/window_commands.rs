@@ -3,16 +3,12 @@ use std::collections::{HashMap, HashSet};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+use super::common::*;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
-use crate::models::{
-    ObjectDescribe,
-    SalesforceSource, SystemLogPage,
-    WorkspaceSnapshotDto,
-};
+use crate::models::{ObjectDescribe, SalesforceSource, SystemLogPage, WorkspaceSnapshotDto};
 use crate::providers::provider_for_source;
-use super::common::*;
 
 /// 打开认证子窗口(已存在时仅激活并聚焦)。
 #[tauri::command]
@@ -100,7 +96,10 @@ pub fn close_auth_window(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// 调用 tauri-plugin-opener 打开 URL（跨平台：Windows/macOS/Linux）。
-pub(super) fn open_url_with_system_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> {
+pub(super) fn open_url_with_system_browser(
+    app: &tauri::AppHandle,
+    url: &str,
+) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|error| error.to_string())
@@ -229,7 +228,6 @@ pub async fn list_system_logs(
     .map_err(|e| format!("查询系统日志线程失败: {e}"))?
 }
 
-
 /// 读取结构化工作区快照。
 #[tauri::command]
 pub fn load_workspace_snapshot(state: State<'_, AppState>) -> Result<WorkspaceSnapshotDto, String> {
@@ -275,10 +273,11 @@ pub fn save_column_visibility(
 ) -> Result<(), String> {
     state
         .storage
-        .write(|connection| db::write_column_visibility(connection, &source_id, &object_name, &visibility))
+        .write(|connection| {
+            db::write_column_visibility(connection, &source_id, &object_name, &visibility)
+        })
         .map_err(AppError::to_string_error)
 }
-
 
 #[tauri::command]
 pub async fn open_object_list_page(

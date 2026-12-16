@@ -1,0 +1,16 @@
+# 禁止使用 sqlx::query() 执行 MySQL 事务控制语句。
+# sqlx::query() 默认走 Prepared Statement 预处理协议，会导致 MySQL 1295 (HY000) 错误。
+id: rust-no-prepared-tx-control
+language: rust
+files:
+  - src-tauri/src/**/*.rs
+rule:
+  any:
+    - pattern: sqlx::query("START TRANSACTION")
+    - pattern: sqlx::query("BEGIN")
+    - pattern: sqlx::query("COMMIT")
+    - pattern: sqlx::query("ROLLBACK")
+    - pattern: sqlx::query("SET autocommit = 0")
+    - pattern: sqlx::query("SET autocommit = 1")
+message: "禁止使用 sqlx::query() 执行事务控制语句（会触发 MySQL 1295 预处理协议限制），请改为 sqlx::Executor::execute(conn, \"...\") 走文本协议 COM_QUERY。"
+severity: error

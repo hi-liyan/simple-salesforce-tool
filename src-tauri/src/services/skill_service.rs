@@ -85,7 +85,10 @@ pub struct SkillService<'a> {
 impl<'a> SkillService<'a> {
     /// 构建服务实例（`library_root` 为 `{appDataDir}/skills`）。
     pub fn new(storage: &'a Storage, library_root: PathBuf) -> Self {
-        Self { repo: SkillRepo::new(storage), library_root }
+        Self {
+            repo: SkillRepo::new(storage),
+            library_root,
+        }
     }
 
     /// 获取当前用户主目录。
@@ -107,7 +110,9 @@ impl<'a> SkillService<'a> {
         let base = if scope == "workspace" {
             let ws = workspace_path.trim();
             if ws.is_empty() {
-                return Err(AppError::Biz("工作区部署必须指定项目根目录路径".to_string()));
+                return Err(AppError::Biz(
+                    "工作区部署必须指定项目根目录路径".to_string(),
+                ));
             }
             let ws_path = PathBuf::from(ws);
             if !ws_path.is_dir() {
@@ -136,7 +141,11 @@ impl<'a> SkillService<'a> {
         let gemini_dir = home.join(".gemini").join("skills");
         let codex_skills_enabled = fs::read_to_string(home.join(".codex").join("config.toml"))
             .ok()
-            .map(|raw| raw.lines().map(str::trim).any(|l| l.replace(' ', "") == "skills=true"));
+            .map(|raw| {
+                raw.lines()
+                    .map(str::trim)
+                    .any(|l| l.replace(' ', "") == "skills=true")
+            });
         Ok(SkillAgentEnvStatus {
             codex_skills_dir: codex_dir.to_string_lossy().to_string(),
             codex_dir_exists: codex_dir.is_dir(),
@@ -152,23 +161,34 @@ impl<'a> SkillService<'a> {
         let mut skills = self.repo.list_skills()?;
         for skill in &mut skills {
             let dir = PathBuf::from(&skill.source_path);
-            if !dir.is_dir() { continue; }
+            if !dir.is_dir() {
+                continue;
+            }
             if let Ok(live_hash) = compute_dir_sha256(&dir) {
                 if live_hash != skill.content_hash {
                     // 外部 AI 更新了中央库文件：刷新内容哈希、frontmatter 描述与更新时间。
-                    let (desc, _) = split_frontmatter(&fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default());
+                    let (desc, _) = split_frontmatter(
+                        &fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default(),
+                    );
                     skill.content_hash = live_hash;
-                    if !desc.is_empty() { skill.description = desc; }
+                    if !desc.is_empty() {
+                        skill.description = desc;
+                    }
                     skill.updated_at = Utc::now().to_rfc3339();
                     let _ = self.repo.upsert_skill(skill);
                 }
             }
         }
-        let hash_map: BTreeMap<String, String> =
-            skills.iter().map(|s| (s.id.clone(), s.content_hash.clone())).collect();
+        let hash_map: BTreeMap<String, String> = skills
+            .iter()
+            .map(|s| (s.id.clone(), s.content_hash.clone()))
+            .collect();
         let mut dep_map: BTreeMap<String, Vec<SkillDeploymentView>> = BTreeMap::new();
         for dep in self.repo.list_deployments()? {
-            let expected = hash_map.get(&dep.skill_id).map(String::as_str).unwrap_or("");
+            let expected = hash_map
+                .get(&dep.skill_id)
+                .map(String::as_str)
+                .unwrap_or("");
             let view = build_deployment_view(dep, expected);
             dep_map.entry(view.skill_id.clone()).or_default().push(view);
         }
@@ -189,7 +209,8 @@ impl<'a> SkillService<'a> {
             .get_skill(skill_id)?
             .ok_or_else(|| AppError::Biz(format!("Skill 不存在: {skill_id}")))?;
         let dir = PathBuf::from(&skill.source_path);
-        let (_, body) = split_frontmatter(&fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default());
+        let (_, body) =
+            split_frontmatter(&fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default());
         let mut files = Vec::new();
         if dir.is_dir() {
             collect_relative_files(&dir, &dir, &mut files)?;
@@ -202,7 +223,12 @@ impl<'a> SkillService<'a> {
             .filter(|d| d.skill_id == skill_id)
             .map(|d| build_deployment_view(d, &skill.content_hash))
             .collect();
-        Ok(SkillDetail { skill, body, files, deployments })
+        Ok(SkillDetail {
+            skill,
+            body,
+            files,
+            deployments,
+        })
     }
 
     /// 新增或更新中央库中的 Skill，并重新计算内容哈希。
@@ -211,21 +237,42 @@ impl<'a> SkillService<'a> {
         validate_skill_id(&id)?;
         let description = payload.description.trim();
         if description.is_empty() {
-            return Err(AppError::Biz("Skill description 不能为空（用于触发匹配）".to_string()));
+            return Err(AppError::Biz(
+                "Skill description 不能为空（用于触发匹配）".to_string(),
+            ));
         }
         let dir = self.library_root.join(&id);
         fs::create_dir_all(&dir)?;
-        let name = if payload.name.trim().is_empty() { id.clone() } else { payload.name.trim().to_string() };
-        fs::write(dir.join("SKILL.md"), render_skill_md(&name, description, &payload.body).as_bytes())?;
+        let name = if payload.name.trim().is_empty() {
+            id.clone()
+        } else {
+            payload.name.trim().to_string()
+        };
+        fs::write(
+            dir.join("SKILL.md"),
+            render_skill_md(&name, description, &payload.body).as_bytes(),
+        )?;
         let content_hash = compute_dir_sha256(&dir)?;
         let now = Utc::now().to_rfc3339();
-        let created_at = self.repo.get_skill(&id)?.map(|item| item.created_at).unwrap_or_else(|| now.clone());
+        let created_at = self
+            .repo
+            .get_skill(&id)?
+            .map(|item| item.created_at)
+            .unwrap_or_else(|| now.clone());
         let record = SkillRecord {
             id,
             name,
             description: description.to_string(),
-            category: if payload.category.trim().is_empty() { "general".to_string() } else { payload.category.trim().to_string() },
-            version: if payload.version.trim().is_empty() { "1.0.0".to_string() } else { payload.version.trim().to_string() },
+            category: if payload.category.trim().is_empty() {
+                "general".to_string()
+            } else {
+                payload.category.trim().to_string()
+            },
+            version: if payload.version.trim().is_empty() {
+                "1.0.0".to_string()
+            } else {
+                payload.version.trim().to_string()
+            },
             source_path: dir.to_string_lossy().to_string(),
             content_hash,
             created_at,
@@ -237,17 +284,29 @@ impl<'a> SkillService<'a> {
 
     /// 读取 Skill 目录内的指定相对路径文本文件。
     pub fn read_skill_file(&self, skill_id: &str, rel_path: &str) -> Result<String, AppError> {
-        Ok(fs::read_to_string(resolve_safe_skill_file(&self.library_root, skill_id, rel_path)?)?)
+        Ok(fs::read_to_string(resolve_safe_skill_file(
+            &self.library_root,
+            skill_id,
+            rel_path,
+        )?)?)
     }
 
     /// 保存 Skill 目录内的指定相对路径文本文件并刷新哈希。
-    pub fn save_skill_file(&self, skill_id: &str, rel_path: &str, content: &str) -> Result<String, AppError> {
+    pub fn save_skill_file(
+        &self,
+        skill_id: &str,
+        rel_path: &str,
+        content: &str,
+    ) -> Result<String, AppError> {
         let target = resolve_safe_skill_file(&self.library_root, skill_id, rel_path)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::write(&target, content.as_bytes())?;
-        let mut skill = self.repo.get_skill(skill_id)?.ok_or_else(|| AppError::Biz(format!("Skill 不存在: {skill_id}")))?;
+        let mut skill = self
+            .repo
+            .get_skill(skill_id)?
+            .ok_or_else(|| AppError::Biz(format!("Skill 不存在: {skill_id}")))?;
         let hash = compute_dir_sha256(Path::new(&skill.source_path))?;
         skill.content_hash = hash.clone();
         skill.updated_at = Utc::now().to_rfc3339();
@@ -273,11 +332,23 @@ impl<'a> SkillService<'a> {
     }
 
     /// 将指定 Skill 同步复制到 Codex 或 Gemini 目标目录。
-    pub fn sync_deployment(&self, skill_id: &str, target_agent: &str, scope: &str, workspace_path: &str) -> Result<SkillDeploymentView, AppError> {
-        let skill = self.repo.get_skill(skill_id)?.ok_or_else(|| AppError::Biz(format!("Skill 不存在: {skill_id}")))?;
+    pub fn sync_deployment(
+        &self,
+        skill_id: &str,
+        target_agent: &str,
+        scope: &str,
+        workspace_path: &str,
+    ) -> Result<SkillDeploymentView, AppError> {
+        let skill = self
+            .repo
+            .get_skill(skill_id)?
+            .ok_or_else(|| AppError::Biz(format!("Skill 不存在: {skill_id}")))?;
         let source_dir = PathBuf::from(&skill.source_path);
         if !source_dir.is_dir() {
-            return Err(AppError::Biz(format!("中央库目录不存在: {}", skill.source_path)));
+            return Err(AppError::Biz(format!(
+                "中央库目录不存在: {}",
+                skill.source_path
+            )));
         }
         let target_dir = Self::resolve_target_dir(skill_id, target_agent, scope, workspace_path)?;
         if target_dir.is_dir() {
@@ -299,12 +370,19 @@ impl<'a> SkillService<'a> {
     }
 
     /// 仅移除目标 Agent 的部署目录及记录，不删中央库。
-    pub fn remove_deployment(&self, skill_id: &str, target_agent: &str, scope: &str, workspace_path: &str) -> Result<(), AppError> {
+    pub fn remove_deployment(
+        &self,
+        skill_id: &str,
+        target_agent: &str,
+        scope: &str,
+        workspace_path: &str,
+    ) -> Result<(), AppError> {
         let target_dir = Self::resolve_target_dir(skill_id, target_agent, scope, workspace_path)?;
         if target_dir.is_dir() {
             fs::remove_dir_all(&target_dir)?;
         }
-        self.repo.delete_deployment(skill_id, target_agent, scope, workspace_path.trim())
+        self.repo
+            .delete_deployment(skill_id, target_agent, scope, workspace_path.trim())
     }
 
     /// 一键生成标杆模板 `engineering-lint-gates`。
@@ -317,31 +395,56 @@ impl<'a> SkillService<'a> {
             version: "1.0.0".to_string(),
             body: skill_templates::LINT_GATES_SKILL_BODY.to_string(),
         })?;
-        self.save_skill_file(&record.id, "references/frontend-ts-react.md", skill_templates::LINT_GATES_REF_TS)?;
-        self.save_skill_file(&record.id, "references/rust.md", skill_templates::LINT_GATES_REF_RUST)?;
-        self.repo.get_skill(&record.id)?.ok_or_else(|| AppError::Biz("模板创建后读取失败".to_string()))
+        self.save_skill_file(
+            &record.id,
+            "references/frontend-ts-react.md",
+            skill_templates::LINT_GATES_REF_TS,
+        )?;
+        self.save_skill_file(
+            &record.id,
+            "references/rust.md",
+            skill_templates::LINT_GATES_REF_RUST,
+        )?;
+        self.repo
+            .get_skill(&record.id)?
+            .ok_or_else(|| AppError::Biz("模板创建后读取失败".to_string()))
     }
 
     /// 扫描本机 `~/.codex/skills` 与 `~/.gemini/skills`，导入尚未收录的 Skill。
     pub fn import_from_agents(&self) -> Result<usize, AppError> {
         let home = Self::home_dir()?;
         let mut imported = 0usize;
-        for (agent, root) in [(TARGET_CODEX, home.join(".codex").join("skills")), (TARGET_GEMINI, home.join(".gemini").join("skills"))] {
-            if !root.is_dir() { continue; }
+        for (agent, root) in [
+            (TARGET_CODEX, home.join(".codex").join("skills")),
+            (TARGET_GEMINI, home.join(".gemini").join("skills")),
+        ] {
+            if !root.is_dir() {
+                continue;
+            }
             for entry in fs::read_dir(&root)?.flatten() {
                 let path = entry.path();
-                if !path.is_dir() || !path.join("SKILL.md").is_file() { continue; }
+                if !path.is_dir() || !path.join("SKILL.md").is_file() {
+                    continue;
+                }
                 let id = entry.file_name().to_string_lossy().to_lowercase();
-                if validate_skill_id(&id).is_err() || self.repo.get_skill(&id)?.is_some() { continue; }
+                if validate_skill_id(&id).is_err() || self.repo.get_skill(&id)?.is_some() {
+                    continue;
+                }
                 let dst = self.library_root.join(&id);
                 copy_dir_recursive(&path, &dst)?;
-                let (desc, _) = split_frontmatter(&fs::read_to_string(dst.join("SKILL.md")).unwrap_or_default());
+                let (desc, _) = split_frontmatter(
+                    &fs::read_to_string(dst.join("SKILL.md")).unwrap_or_default(),
+                );
                 let hash = compute_dir_sha256(&dst)?;
                 let now = Utc::now().to_rfc3339();
                 self.repo.upsert_skill(&SkillRecord {
                     id: id.clone(),
                     name: id.clone(),
-                    description: if desc.is_empty() { format!("从 {agent} 导入") } else { desc },
+                    description: if desc.is_empty() {
+                        format!("从 {agent} 导入")
+                    } else {
+                        desc
+                    },
                     category: "imported".to_string(),
                     version: "1.0.0".to_string(),
                     source_path: dst.to_string_lossy().to_string(),
@@ -372,9 +475,13 @@ fn build_deployment_view(dep: SkillDeploymentRecord, source_hash: &str) -> Skill
     let status = if !target.is_dir() {
         "missing"
     } else if let Ok(current_hash) = compute_dir_sha256(target) {
-        if current_hash != dep.deployed_hash { "modified" }
-        else if dep.deployed_hash != source_hash { "outdated" }
-        else { "synced" }
+        if current_hash != dep.deployed_hash {
+            "modified"
+        } else if dep.deployed_hash != source_hash {
+            "outdated"
+        } else {
+            "synced"
+        }
     } else {
         "missing"
     };

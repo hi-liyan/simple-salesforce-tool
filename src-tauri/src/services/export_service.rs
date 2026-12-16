@@ -287,13 +287,10 @@ where
             if cancel_flag.load(Ordering::Relaxed) {
                 return Err(AppError::Biz("EXPORT_CANCELLED".to_string()));
             }
-            let row = row_res.map_err(|err| AppError::Db(format!("流式读取查询结果失败: {err}")))?;
+            let row =
+                row_res.map_err(|err| AppError::Db(format!("流式读取查询结果失败: {err}")))?;
             if columns.is_empty() {
-                columns = row
-                    .columns()
-                    .iter()
-                    .map(|c| c.name().to_string())
-                    .collect();
+                columns = row.columns().iter().map(|c| c.name().to_string()).collect();
                 if include_header {
                     for (col_idx, col_name) in columns.iter().enumerate() {
                         sheet
@@ -354,11 +351,7 @@ where
         let row = row_res.map_err(|err| AppError::Db(format!("流式读取查询结果失败: {err}")))?;
 
         if columns.is_empty() {
-            columns = row
-                .columns()
-                .iter()
-                .map(|c| c.name().to_string())
-                .collect();
+            columns = row.columns().iter().map(|c| c.name().to_string()).collect();
             write_text_header(&mut writer, format, &columns, include_header)?;
         }
 
@@ -409,7 +402,9 @@ where
 }
 
 /// 从通用驱动返回的记录集合中提取列名列表。
-fn extract_columns_from_records(records: &[std::collections::HashMap<String, Value>]) -> Vec<String> {
+fn extract_columns_from_records(
+    records: &[std::collections::HashMap<String, Value>],
+) -> Vec<String> {
     let Some(first) = records.first() else {
         return Vec::new();
     };
@@ -573,7 +568,11 @@ fn write_text_header(
             );
             let sep_line = format!(
                 "| {} |",
-                columns.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
+                columns
+                    .iter()
+                    .map(|_| "---")
+                    .collect::<Vec<_>>()
+                    .join(" | ")
             );
             writeln!(writer, "{header_line}\n{sep_line}")
                 .map_err(|err| AppError::Biz(format!("写入 Markdown 表头失败: {err}")))?;
@@ -703,8 +702,11 @@ fn flush_sql_insert_batch(
         })
         .collect::<Vec<_>>()
         .join(",\n  ");
-    writeln!(writer, "INSERT INTO `{escaped_table}` ({cols_sql}) VALUES\n  {tuples};")
-        .map_err(|err| AppError::Biz(format!("写入 SQL INSERT 失败: {err}")))?;
+    writeln!(
+        writer,
+        "INSERT INTO `{escaped_table}` ({cols_sql}) VALUES\n  {tuples};"
+    )
+    .map_err(|err| AppError::Biz(format!("写入 SQL INSERT 失败: {err}")))?;
     batch.clear();
     Ok(())
 }
@@ -738,8 +740,7 @@ fn write_xlsx_cell(
         Value::String(text) => sheet
             .write_string(row, col, text)
             .map(|_| ())
-            .map_err(|err| AppError::Biz(format!("写入 XLSX 字符串失败: {err}")),
-        ),
+            .map_err(|err| AppError::Biz(format!("写入 XLSX 字符串失败: {err}"))),
         Value::Array(_) | Value::Object(_) => sheet
             .write_string(row, col, value.to_string())
             .map(|_| ())
@@ -771,7 +772,9 @@ pub fn format_sql_value_literal(value: &Value) -> String {
         }
         Value::Number(num) => num.to_string(),
         Value::String(text) => format!("'{}'", escape_sql_literal(text)),
-        Value::Array(_) | Value::Object(_) => format!("'{}'", escape_sql_literal(&value.to_string())),
+        Value::Array(_) | Value::Object(_) => {
+            format!("'{}'", escape_sql_literal(&value.to_string()))
+        }
     }
 }
 

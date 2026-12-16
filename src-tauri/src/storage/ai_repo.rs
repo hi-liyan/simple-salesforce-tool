@@ -238,7 +238,9 @@ pub fn upsert_ai_config(
     let base_url = payload.base_url.trim();
     let model = payload.model.trim();
     if name.is_empty() || base_url.is_empty() || model.is_empty() {
-        return Err(AppError::Biz("AI 配置名称、Base URL 与模型名称不能为空".to_string()));
+        return Err(AppError::Biz(
+            "AI 配置名称、Base URL 与模型名称不能为空".to_string(),
+        ));
     }
 
     let now = Utc::now().to_rfc3339();
@@ -364,7 +366,10 @@ pub fn upsert_ai_config(
 /// 将指定配置设为默认。
 pub fn set_default_ai_config(storage: &Storage, config_id: &str) -> Result<(), AppError> {
     storage.write_tx(|tx| {
-        tx.execute("UPDATE ai_configs SET is_default = 0 WHERE is_default = 1", [])?;
+        tx.execute(
+            "UPDATE ai_configs SET is_default = 0 WHERE is_default = 1",
+            [],
+        )?;
         let affected = tx.execute(
             "UPDATE ai_configs SET is_default = 1, updated_at = ?2 WHERE id = ?1",
             params![config_id, Utc::now().to_rfc3339()],
@@ -388,8 +393,14 @@ pub fn delete_ai_config(storage: &Storage, config_id: &str) -> Result<(), AppErr
             .optional()?;
         tx.execute("DELETE FROM ai_configs WHERE id = ?1", params![config_id])?;
         if let Some(bundle) = secret_repo::find_bundle_by_owner(tx, "ai_config", config_id)? {
-            tx.execute("DELETE FROM secret_items WHERE bundle_id = ?1", params![bundle.id])?;
-            tx.execute("DELETE FROM secret_bundles WHERE id = ?1", params![bundle.id])?;
+            tx.execute(
+                "DELETE FROM secret_items WHERE bundle_id = ?1",
+                params![bundle.id],
+            )?;
+            tx.execute(
+                "DELETE FROM secret_bundles WHERE id = ?1",
+                params![bundle.id],
+            )?;
         }
         // 若删掉了默认配置，自动将最近更新的一条设为默认。
         if was_default == Some(1) {
@@ -489,13 +500,18 @@ pub fn save_ai_conversation(
 /// 删除指定 AI 会话历史。
 pub fn delete_ai_conversation(storage: &Storage, conversation_id: &str) -> Result<(), AppError> {
     storage.write(|conn| {
-        conn.execute("DELETE FROM ai_conversations WHERE id = ?1", params![conversation_id])?;
+        conn.execute(
+            "DELETE FROM ai_conversations WHERE id = ?1",
+            params![conversation_id],
+        )?;
         Ok(())
     })
 }
 
 /// 列出全部自定义提示词模板。
-pub fn list_ai_prompt_templates(storage: &Storage) -> Result<Vec<AiPromptTemplateRecord>, AppError> {
+pub fn list_ai_prompt_templates(
+    storage: &Storage,
+) -> Result<Vec<AiPromptTemplateRecord>, AppError> {
     storage.read(|conn| {
         let mut stmt = conn.prepare(
             "SELECT id, name, category, content, created_at, updated_at
@@ -565,7 +581,10 @@ pub fn save_ai_prompt_template(
 /// 删除指定提示词模板。
 pub fn delete_ai_prompt_template(storage: &Storage, template_id: &str) -> Result<(), AppError> {
     storage.write(|conn| {
-        conn.execute("DELETE FROM ai_prompt_templates WHERE id = ?1", params![template_id])?;
+        conn.execute(
+            "DELETE FROM ai_prompt_templates WHERE id = ?1",
+            params![template_id],
+        )?;
         Ok(())
     })
 }

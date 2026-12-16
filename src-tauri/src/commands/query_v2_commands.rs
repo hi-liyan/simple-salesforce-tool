@@ -210,7 +210,12 @@ pub async fn delete_record(
     confirmed: Option<bool>,
 ) -> Result<(), String> {
     QueryService::new(&state.storage, &state.driver_registry)
-        .delete_record_direct(&source_id, &object_name, &record_id, confirmed.unwrap_or(false))
+        .delete_record_direct(
+            &source_id,
+            &object_name,
+            &record_id,
+            confirmed.unwrap_or(false),
+        )
         .await
         .map_err(AppError::to_string_error)
 }
@@ -331,6 +336,9 @@ pub async fn close_console_session(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<(), String> {
-    state.connection_manager.close_console_session(&session_id).await;
+    state
+        .connection_manager
+        .close_console_session(&session_id)
+        .await;
     Ok(())
 }

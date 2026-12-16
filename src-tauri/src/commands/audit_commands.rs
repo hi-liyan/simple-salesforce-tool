@@ -9,9 +9,7 @@ use crate::storage::audit_repo::SqlExecutionAuditEntry;
 
 /// 列出全部已注册数据源驱动及其能力声明矩阵。
 #[tauri::command]
-pub fn list_driver_capabilities(
-    state: State<'_, AppState>,
-) -> Vec<(String, ProviderCapabilities)> {
+pub fn list_driver_capabilities(state: State<'_, AppState>) -> Vec<(String, ProviderCapabilities)> {
     state.driver_registry.list_capabilities()
 }
 

@@ -34,6 +34,7 @@
 - **前端**：所有数据源差异必须收口至 `src/drivers/<kind>/` 并通过 `getDataSourceDriver(sourceType)` 获取。**禁止**在通用组件（尤其是 `DataGrid`、`DataSourceSelector`、`QueryPanel`、`SourceConnectionModal`）中直接判断 `sourceType === "mysql"` 或反向导入特定数据源的逻辑文件（如 `mysqlValueSemantics.ts`），**严禁**出现特定数据源命名的 Props 或变量。
 - **连接表单 Schema 驱动**：所有数据源的新建、编辑与复制**必须**统一复用 `src/features/source-manager/SourceConnectionModal.tsx`；各驱动的连接字段、默认值、密钥回填（`extractFormValues`）与 Payload 构造（`buildPayload`）**必须**声明在 `DataSourceDriver.connectionSchema` 中，**严禁**在侧边栏、设置页或其它业务组件中自建连接弹窗或硬编码表单。
 - **DataGrid 抽象与大字段按需加载**：表格组件仅允许通过 `gridAdapter` 与 `displayTimezone` 消费主键解析、空值文本、草稿值编解码、字段编辑器与右键菜单，保持数据源无关性。查询列表中的超大文本 / BLOB 字段（超过 `MAX_INLINE_CELL_CHARS = 4096` 字符）**必须**在后端驱动层截断为预览并附加 `__truncatedFields` 元信息；前端展示截断标识并禁止行内覆写，由用户触发时通过 `DataSourceDriver::read_cell_full_value` 按主键按需拉取完整内容。
+- **DataGrid 顶部工具条与右键菜单统一**：数据查询页与 SQL 控制台结果区等所有表格视图**必须**统一复用 `src/components/DataGrid/components/toolbar/` 中的 `DataGridToolbar` 与统一图标语义（`Save` 提交变更、`Undo2` 放弃、`FileCode2` 预览 SQL、`Filter` 筛选、`Download` 导出、`Code2` 表结构 DDL、`Columns3` 字段列表），**禁止**用 `Play` 表示保存变更或使用纯英文大写文字块按钮。所有新增右键菜单**必须**统一通过 `src/components/context-menu`（`useContextMenu` / `openContextMenu`）唤起，禁止自建菜单或新增旧版 `ContextMenu.tsx` 引用。
 
 ### 2. UI 风格、窗口与布局约束
 - **视觉规范**：全面采用 **Islands 大圆角浮岛风格**（浅灰画布底壳 + 白色大圆角浮岛卡片 `rounded-xl`/`12px` + `6px–8px` 呼吸间隙 + `1px` 极细边框）。
@@ -83,6 +84,7 @@
 ### 9. Tauri 线程安全与性能防阻塞规范
 - **后端命令异步化铁律**：所有涉及外部子进程（如 `sf` CLI）、网络请求、PTY 终端操作、文件 IO 或 SQLite 读写（含 `SQLITE_BUSY` 重试）的 `#[tauri::command]`，**必须**声明为 `pub async fn`，并通过 `tauri::async_runtime::spawn_blocking`（使用 `app: tauri::AppHandle` 获取 `AppState`）在后台线程池执行。**严禁**在同步 `#[tauri::command]` 中执行阻塞操作，以免冻结 Tauri 窗口主线程。
 - **连接池复用铁律**：关系型数据库驱动**必须**通过 `ConnectionManager` 按 `source_id + config_hash` 缓存与复用连接池，配置更新或删除时调用 `evict`；**严禁**每次查询或元数据请求临时创建并销毁连接池。
+- **MySQL 事务控制协议与会话归还铁律**：MySQL 事务控制语句（`START TRANSACTION`、`BEGIN`、`COMMIT`、`ROLLBACK`、`SET autocommit`）**必须**使用 `sqlx::Executor::execute(conn, "...")` 走文本协议 `COM_QUERY`，**严禁**使用 `sqlx::query(...)` 触发 Prepared Statement 协议导致 `1295 (HY000)` 错误。从 `ConnectionManager` 通过 `take_or_init_console_session` 移出会话后，**严禁**在错误路径提前 `?` 返回，必须确保无论成败都调用 `put_console_session` 归还会话。
 - **自绘标题栏拖拽规范**：`CustomTitleBar` 仅在纯空白区域设置 `data-tauri-drag-region`（使用独立弹性 Spacer），并通过非交互区域左键 `onMouseDown` 显式调用 `startDragging()`（单击）与 `toggleMaximize()`（双击）。
 - **前端分包与启动首屏规范**：`vite.config.ts` 必须保持 `manualChunks` 独立拆分重型依赖（React/State、Monaco、CodeMirror、DataGrid、Xterm）；`src/App.tsx` 按窗口 `label` 懒加载页面入口；禁止引入全量大体积本地字体包阻塞首屏；CLI 同步与外部插件扫描等非首屏必需任务必须延迟至启动空闲窗口后台执行。
 

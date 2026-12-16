@@ -2,6 +2,7 @@
 use std::process::Command as StdCommand;
 use tauri::{Manager, State};
 
+use super::common::*;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
@@ -10,7 +11,6 @@ use crate::models::{
     TerminalCommandReorderPayload, TerminalCommandUpsertPayload, TerminalShellSettings,
 };
 use crate::terminal::{self as terminal_runtime, TerminalSessionInfo, TerminalShellOption};
-use super::common::*;
 
 /// 读取全局终端命令组（含命令列表）。
 #[tauri::command]

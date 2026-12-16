@@ -50,7 +50,9 @@ pub async fn toggle_saved_sql_pin(
         let state = app.state::<AppState>();
         state
             .storage
-            .write(|conn| crate::storage::saved_sql_repo::toggle_saved_sql_pin(conn, &id, is_pinned))
+            .write(|conn| {
+                crate::storage::saved_sql_repo::toggle_saved_sql_pin(conn, &id, is_pinned)
+            })
             .map_err(AppError::to_string_error)
     })
     .await

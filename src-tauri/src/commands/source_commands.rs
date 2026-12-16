@@ -1,14 +1,12 @@
 use tauri::{Emitter, Manager, State};
 
+use super::common::*;
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
-use crate::models::{
-    SalesforceSource, SourceSecretView, SourceUpsertPayload,
-};
+use crate::models::{SalesforceSource, SourceSecretView, SourceUpsertPayload};
 use crate::services::source_service::SourceService;
 use crate::sf_cli;
-use super::common::*;
 
 /// 查询全部数据源列表（异步线程池执行，避免阻塞 Tauri 窗口主线程）。
 #[tauri::command]
@@ -164,7 +162,6 @@ pub async fn login_cli_org(
     Ok(org_id)
 }
 
-
 /// 统一通过 DriverRegistry 校验数据源配置。
 fn validate_source_payload_with_registry(
     state: &AppState,
@@ -277,4 +274,3 @@ pub async fn delete_source(state: State<'_, AppState>, id: String) -> Result<(),
     state.connection_manager.evict(&id).await;
     Ok(())
 }
-

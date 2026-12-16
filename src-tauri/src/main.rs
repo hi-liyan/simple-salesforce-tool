@@ -6,8 +6,8 @@ mod command_storage;
 mod commands;
 mod drivers;
 mod error;
-mod llm;
 mod lan_file_receiver;
+mod llm;
 mod models;
 mod modules;
 mod providers;
@@ -112,8 +112,10 @@ fn main() {
 
             let sf_client = Arc::new(SalesforceClient::new());
             let connection_manager = Arc::new(ConnectionManager::new());
-            let driver_registry =
-                DriverRegistry::with_builtin_drivers(Arc::clone(&sf_client), Arc::clone(&connection_manager));
+            let driver_registry = DriverRegistry::with_builtin_drivers(
+                Arc::clone(&sf_client),
+                Arc::clone(&connection_manager),
+            );
 
             app.manage(AppState {
                 storage,
@@ -284,7 +286,8 @@ fn main() {
         ) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let _ = terminal::close_all_terminal_sessions(&state.terminal_sessions);
-                let _ = lan_file_receiver::close_lan_file_receiver_runtime(&state.lan_file_receiver);
+                let _ =
+                    lan_file_receiver::close_lan_file_receiver_runtime(&state.lan_file_receiver);
                 tauri::async_runtime::block_on(state.connection_manager.close_all());
             }
         }

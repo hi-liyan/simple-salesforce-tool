@@ -208,8 +208,9 @@ pub fn build_tools_for_mode(
         if capabilities.supports_ddl {
             tools.push(ToolDefinition {
                 name: "explain_query".to_string(),
-                description: "对 SELECT 查询执行 EXPLAIN 执行计划分析，用于排查全表扫描与索引命中情况。"
-                    .to_string(),
+                description:
+                    "对 SELECT 查询执行 EXPLAIN 执行计划分析，用于排查全表扫描与索引命中情况。"
+                        .to_string(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -441,7 +442,11 @@ async fn run_sample_data(ctx: &AgentToolContext<'_>, args: &Value) -> Result<Str
             .and_then(|v| v.as_array())
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|item| item.get("name").and_then(|n| n.as_str()).map(ToOwned::to_owned))
+                    .filter_map(|item| {
+                        item.get("name")
+                            .and_then(|n| n.as_str())
+                            .map(ToOwned::to_owned)
+                    })
                     .take(12)
                     .collect()
             })
@@ -491,13 +496,11 @@ async fn run_execute_query(ctx: &AgentToolContext<'_>, args: &Value) -> Result<S
         .map_err(|e| e.to_string())?;
 
     if response.status == "confirmation_required" {
-        return Err(
-            response
-                .guard_decision
-                .reason()
-                .unwrap_or("该写操作需要用户二次确认后才能执行。")
-                .to_string(),
-        );
+        return Err(response
+            .guard_decision
+            .reason()
+            .unwrap_or("该写操作需要用户二次确认后才能执行。")
+            .to_string());
     }
 
     let result = response.result.unwrap_or(crate::models::QueryResult {

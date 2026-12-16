@@ -44,7 +44,11 @@ pub fn list_saved_sql(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(ToOwned::to_owned);
-    let only_current_source = if filter.only_current_source { 1i64 } else { 0i64 };
+    let only_current_source = if filter.only_current_source {
+        1i64
+    } else {
+        0i64
+    };
     let pinned_only = if filter.pinned_only { 1i64 } else { 0i64 };
 
     // 行内注释：置顶优先，其次按最近使用时间与更新时间倒序排列。
@@ -59,7 +63,13 @@ pub fn list_saved_sql(
          ORDER BY is_pinned DESC, COALESCE(last_used_at, updated_at) DESC, updated_at DESC",
     )?;
     let rows = statement.query_map(
-        params![keyword, query_language, source_id, only_current_source, pinned_only],
+        params![
+            keyword,
+            query_language,
+            source_id,
+            only_current_source,
+            pinned_only
+        ],
         map_saved_sql_row,
     )?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -72,7 +82,12 @@ pub fn upsert_saved_sql(
 ) -> Result<SavedSqlQuery, AppError> {
     let name = payload.name.trim();
     let sql_text = payload.sql_text.trim();
-    let description = payload.description.as_deref().unwrap_or("").trim().to_string();
+    let description = payload
+        .description
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let query_language = payload.query_language.trim().to_lowercase();
     let source_id = payload
         .source_id
@@ -188,7 +203,10 @@ pub fn delete_saved_sql(connection: &Connection, id: &str) -> Result<(), AppErro
     if trimmed_id.is_empty() {
         return Err(AppError::Biz("SQL 记录 ID 不能为空".to_string()));
     }
-    connection.execute("DELETE FROM saved_sql_queries WHERE id = ?1", params![trimmed_id])?;
+    connection.execute(
+        "DELETE FROM saved_sql_queries WHERE id = ?1",
+        params![trimmed_id],
+    )?;
     Ok(())
 }
 

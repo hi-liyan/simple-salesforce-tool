@@ -5,9 +5,7 @@ use crate::ai::events::{
     AgentChatMessage, AgentEvent, AiAgentEventPayload, AiAgentStreamRequest, AiAssistantMode,
     ToolCall, ToolDefinition, ToolResult,
 };
-use crate::ai::provider::{
-    register_stream, stream_model_turn, unregister_stream,
-};
+use crate::ai::provider::{register_stream, stream_model_turn, unregister_stream};
 use crate::ai::tools::{
     build_tools_for_mode, check_tool_write_gate, execute_agent_tool, AgentToolContext,
     WriteGateCheck,

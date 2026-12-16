@@ -209,11 +209,7 @@ impl DataSourceDriver for MySqlDriver {
         query_text: &'a str,
         describe: Option<&'a ObjectDescribe>,
     ) -> BoxFuture<'a, Result<QueryResult, AppError>> {
-        Box::pin(async move {
-            self.inner
-                .query_records(source, query_text, describe)
-                .await
-        })
+        Box::pin(async move { self.inner.query_records(source, query_text, describe).await })
     }
 
     fn execute_console_query<'a>(
@@ -280,7 +276,10 @@ impl DataSourceDriver for MySqlDriver {
         })
     }
 
-    fn close_console_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<(), AppError>> {
+    fn close_console_session<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async move { self.inner.close_console_session(session_id).await })
     }
 
@@ -291,11 +290,7 @@ impl DataSourceDriver for MySqlDriver {
         object_name: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<String, AppError>> {
-        Box::pin(async move {
-            self.inner
-                .create_record(source, object_name, values)
-                .await
-        })
+        Box::pin(async move { self.inner.create_record(source, object_name, values).await })
     }
 
     fn save_records<'a>(
@@ -322,7 +317,10 @@ impl DataSourceDriver for MySqlDriver {
         deletes: Vec<String>,
     ) -> BoxFuture<
         'a,
-        Result<Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>, AppError>,
+        Result<
+            Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>,
+            AppError,
+        >,
     > {
         Box::pin(async move {
             let compiled = self

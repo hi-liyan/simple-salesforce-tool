@@ -186,7 +186,9 @@ pub async fn list_remote_models(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err(AppError::Biz(format!("获取模型列表失败 ({status}): {body}")));
+        return Err(AppError::Biz(format!(
+            "获取模型列表失败 ({status}): {body}"
+        )));
     }
 
     let payload: Value = resp
@@ -198,7 +200,11 @@ pub async fn list_remote_models(
         .and_then(|d| d.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(ToOwned::to_owned))
+                .filter_map(|item| {
+                    item.get("id")
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned)
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -408,11 +414,21 @@ where
             };
 
             if let Some(usage) = parsed.get("usage") {
-                input_tokens = usage.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(input_tokens);
-                output_tokens = usage.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(output_tokens);
+                input_tokens = usage
+                    .get("prompt_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(input_tokens);
+                output_tokens = usage
+                    .get("completion_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(output_tokens);
             }
 
-            let Some(choice) = parsed.get("choices").and_then(|c| c.as_array()).and_then(|a| a.first()) else {
+            let Some(choice) = parsed
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|a| a.first())
+            else {
                 continue;
             };
             let Some(delta) = choice.get("delta") else {
@@ -439,9 +455,9 @@ where
             if let Some(tc_arr) = delta.get("tool_calls").and_then(|v| v.as_array()) {
                 for tc in tc_arr {
                     let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    let entry = pending_calls.entry(idx).or_insert_with(|| {
-                        (format!("call-{idx}"), String::new(), String::new())
-                    });
+                    let entry = pending_calls
+                        .entry(idx)
+                        .or_insert_with(|| (format!("call-{idx}"), String::new(), String::new()));
                     if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
                         if !id.is_empty() {
                             entry.0 = id.to_string();
@@ -595,7 +611,9 @@ where
     let status = resp.status();
     if !status.is_success() {
         let err_body = resp.text().await.unwrap_or_default();
-        return Err(AppError::Biz(format!("Anthropic 接口返回 {status}: {err_body}")));
+        return Err(AppError::Biz(format!(
+            "Anthropic 接口返回 {status}: {err_body}"
+        )));
     }
 
     let mut stream = resp.bytes_stream();
@@ -630,24 +648,41 @@ where
             let Ok(parsed) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
-            let event_type = parsed.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+            let event_type = parsed
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             match event_type {
                 "message_start" => {
                     if let Some(usage) = parsed.get("message").and_then(|m| m.get("usage")) {
-                        input_tokens = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(input_tokens);
+                        input_tokens = usage
+                            .get("input_tokens")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(input_tokens);
                     }
                 }
                 "message_delta" => {
                     if let Some(usage) = parsed.get("usage") {
-                        output_tokens = usage.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(output_tokens);
+                        output_tokens = usage
+                            .get("output_tokens")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(output_tokens);
                     }
                 }
                 "content_block_start" => {
                     let idx = parsed.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                     if let Some(block) = parsed.get("content_block") {
                         if block.get("type").and_then(|v| v.as_str()) == Some("tool_use") {
-                            let id = block.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let id = block
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let name = block
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
                             pending_calls.insert(idx, (id, name, String::new()));
                         }
                     }
@@ -655,7 +690,10 @@ where
                 "content_block_delta" => {
                     let idx = parsed.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                     if let Some(delta) = parsed.get("delta") {
-                        let delta_type = delta.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+                        let delta_type = delta
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
                         if delta_type == "text_delta" {
                             if let Some(text) = delta.get("text").and_then(|v| v.as_str()) {
                                 full_text.push_str(text);
@@ -666,7 +704,9 @@ where
                                 on_reasoning_delta(thinking.to_string());
                             }
                         } else if delta_type == "input_json_delta" {
-                            if let Some(partial) = delta.get("partial_json").and_then(|v| v.as_str()) {
+                            if let Some(partial) =
+                                delta.get("partial_json").and_then(|v| v.as_str())
+                            {
                                 if let Some(entry) = pending_calls.get_mut(&idx) {
                                     entry.2.push_str(partial);
                                 }

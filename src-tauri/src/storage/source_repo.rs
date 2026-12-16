@@ -259,7 +259,12 @@ fn normalize_source_type(source_type: Option<&str>) -> String {
 
 /// 归一化数据源环境标识（prod / staging / default）。
 fn normalize_environment(environment: Option<&str>) -> String {
-    match environment.unwrap_or("default").trim().to_ascii_lowercase().as_str() {
+    match environment
+        .unwrap_or("default")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "prod" => "prod".to_string(),
         "staging" => "staging".to_string(),
         _ => "default".to_string(),

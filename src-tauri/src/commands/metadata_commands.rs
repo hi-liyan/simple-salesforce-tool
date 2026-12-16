@@ -1,18 +1,18 @@
 use tauri::{Manager, State};
 
+use super::common::*;
+use super::window_commands::{
+    hydrate_reference_field_child_relationship_names, load_object_describe_with_auto_refresh,
+};
 use crate::app_state::AppState;
 use crate::command_storage as db;
 use crate::error::AppError;
 use crate::models::{
-    DatabaseCollation, DatabaseEvent, DatabaseRoutine,
-    DatabaseTrigger, DatabaseUser, ObjectDdl, ObjectDescribe, SalesforceObject,
-    SalesforceSource,
-    VirtualView, VirtualViewUpsertPayload,
+    DatabaseCollation, DatabaseEvent, DatabaseRoutine, DatabaseTrigger, DatabaseUser, ObjectDdl,
+    ObjectDescribe, SalesforceObject, SalesforceSource, VirtualView, VirtualViewUpsertPayload,
 };
 use crate::providers::provider_for_source;
 use crate::services::source_service::SourceService;
-use super::common::*;
-use super::window_commands::{hydrate_reference_field_child_relationship_names, load_object_describe_with_auto_refresh};
 
 /// 读取对象列表(优先走缓存,缓存失效后再请求 Salesforce)。
 #[tauri::command]
@@ -122,7 +122,6 @@ pub async fn list_objects(
     Ok(objects)
 }
 
-
 #[tauri::command]
 pub async fn refresh_objects(
     app: tauri::AppHandle,
@@ -192,7 +191,6 @@ pub async fn refresh_objects(
 
     Ok(objects)
 }
-
 
 #[tauri::command]
 pub async fn describe_object(
@@ -713,4 +711,3 @@ pub async fn delete_virtual_view(app: tauri::AppHandle, id: String) -> Result<()
     .await
     .map_err(|error| format!("删除虚拟视图任务失败: {error}"))?
 }
-

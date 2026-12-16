@@ -91,7 +91,10 @@ mod tests {
                     .starts_with("app.v1.backup.")
             });
 
-        assert!(archived, "应先把远古 v1 库归档为 app.v1.backup.<timestamp>.db");
+        assert!(
+            archived,
+            "应先把远古 v1 库归档为 app.v1.backup.<timestamp>.db"
+        );
         let user_version: i64 = storage
             .read(|conn| Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?))
             .unwrap();

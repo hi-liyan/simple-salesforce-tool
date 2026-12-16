@@ -316,9 +316,17 @@ fn format_column_definition_sql(col: &TableColumnSpec) -> Result<String, AppErro
 
     if col.auto_increment {
         parts.push("AUTO_INCREMENT".to_string());
-    } else if let Some(def) = col.default_value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+    } else if let Some(def) = col
+        .default_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         let upper = def.to_ascii_uppercase();
-        if upper == "NULL" || upper == "CURRENT_TIMESTAMP" || upper.starts_with("CURRENT_TIMESTAMP(") {
+        if upper == "NULL"
+            || upper == "CURRENT_TIMESTAMP"
+            || upper.starts_with("CURRENT_TIMESTAMP(")
+        {
             parts.push(format!("DEFAULT {def}"));
         } else {
             parts.push(format!("DEFAULT '{}'", escape_sql_literal(def)));
@@ -326,7 +334,10 @@ fn format_column_definition_sql(col: &TableColumnSpec) -> Result<String, AppErro
     }
 
     if !col.comment.trim().is_empty() {
-        parts.push(format!("COMMENT '{}'", escape_sql_literal(col.comment.trim())));
+        parts.push(format!(
+            "COMMENT '{}'",
+            escape_sql_literal(col.comment.trim())
+        ));
     }
 
     Ok(parts.join(" "))
@@ -355,7 +366,11 @@ pub fn preview_create_table_sql(spec: &TableStructureSpec) -> Result<Vec<String>
         lines.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
     }
 
-    for idx in spec.indexes.iter().filter(|i| !i.marked_for_drop && !i.columns.is_empty()) {
+    for idx in spec
+        .indexes
+        .iter()
+        .filter(|i| !i.marked_for_drop && !i.columns.is_empty())
+    {
         let safe_idx = ensure_safe_identifier(&idx.name, "索引名")?;
         let cols_sql = idx
             .columns
@@ -369,7 +384,9 @@ pub fn preview_create_table_sql(spec: &TableStructureSpec) -> Result<Vec<String>
         } else {
             idx.index_type.trim()
         };
-        lines.push(format!("  {prefix} `{safe_idx}` ({cols_sql}) USING {method}"));
+        lines.push(format!(
+            "  {prefix} `{safe_idx}` ({cols_sql}) USING {method}"
+        ));
     }
 
     for fk in spec.foreign_keys.iter().filter(|f| !f.marked_for_drop) {
@@ -438,8 +455,11 @@ pub fn preview_alter_table_sql(
     }
 
     // 2. 新增与修改列。
-    let active_cols: Vec<&TableColumnSpec> =
-        target.columns.iter().filter(|c| !c.marked_for_drop).collect();
+    let active_cols: Vec<&TableColumnSpec> = target
+        .columns
+        .iter()
+        .filter(|c| !c.marked_for_drop)
+        .collect();
     for (idx, col) in active_cols.iter().enumerate() {
         let def_sql = format_column_definition_sql(col)?;
         let pos_clause = if idx == 0 {
@@ -461,7 +481,9 @@ pub fn preview_alter_table_sql(
                 let safe_orig = ensure_safe_identifier(orig_name, "原列名")?;
                 let order_suffix = if !same_pos { pos_clause } else { String::new() };
                 if safe_orig != col.name.trim() {
-                    alter_clauses.push(format!("CHANGE COLUMN `{safe_orig}` {def_sql}{order_suffix}"));
+                    alter_clauses.push(format!(
+                        "CHANGE COLUMN `{safe_orig}` {def_sql}{order_suffix}"
+                    ));
                 } else {
                     alter_clauses.push(format!("MODIFY COLUMN {def_sql}{order_suffix}"));
                 }
@@ -498,7 +520,11 @@ pub fn preview_alter_table_sql(
     }
 
     // 4. 新增或变更索引。
-    for idx in target.indexes.iter().filter(|i| !i.marked_for_drop && !i.columns.is_empty()) {
+    for idx in target
+        .indexes
+        .iter()
+        .filter(|i| !i.marked_for_drop && !i.columns.is_empty())
+    {
         let orig_idx = idx
             .original_name
             .as_deref()
@@ -517,7 +543,11 @@ pub fn preview_alter_table_sql(
             .map(|c| ensure_safe_identifier(c, "索引列名").map(|n| format!("`{n}`")))
             .collect::<Result<Vec<_>, _>>()?
             .join(", ");
-        let prefix = if idx.unique { "ADD UNIQUE INDEX" } else { "ADD INDEX" };
+        let prefix = if idx.unique {
+            "ADD UNIQUE INDEX"
+        } else {
+            "ADD INDEX"
+        };
         let method = if idx.index_type.trim().is_empty() {
             "BTREE"
         } else {
@@ -552,7 +582,10 @@ pub fn preview_alter_table_sql(
 
     // 6. 表注释变更。
     if original.comment.trim() != target.comment.trim() {
-        alter_clauses.push(format!("COMMENT = '{}'", escape_sql_literal(target.comment.trim())));
+        alter_clauses.push(format!(
+            "COMMENT = '{}'",
+            escape_sql_literal(target.comment.trim())
+        ));
     }
 
     if !alter_clauses.is_empty() {

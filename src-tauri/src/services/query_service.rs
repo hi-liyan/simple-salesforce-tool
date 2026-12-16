@@ -160,17 +160,16 @@ impl<'a> QueryService<'a> {
             });
 
         let started = Instant::now();
-        let exec_res = if let Some(sid) =
-            session_id.map(str::trim).filter(|value| !value.is_empty())
-        {
-            driver
-                .execute_console_query(&source, sid, &permit, query_text, describe.as_ref())
-                .await
-        } else {
-            driver
-                .query_records(&source, query_text, describe.as_ref())
-                .await
-        };
+        let exec_res =
+            if let Some(sid) = session_id.map(str::trim).filter(|value| !value.is_empty()) {
+                driver
+                    .execute_console_query(&source, sid, &permit, query_text, describe.as_ref())
+                    .await
+            } else {
+                driver
+                    .query_records(&source, query_text, describe.as_ref())
+                    .await
+            };
         let duration_ms = started.elapsed().as_millis() as i64;
         let risk_text = match risk_level {
             SqlRiskLevel::Low => "low",
@@ -341,7 +340,8 @@ impl<'a> QueryService<'a> {
     ) -> Result<MutationExecutionResult, AppError> {
         // 行内注释：先 peek 校验再做授权检查，避免 prod 未确认时误消费掉待重试计划。
         let preview_plan = cache.peek_verified_plan(plan_id, plan_hash)?;
-        let source = SourceService::new(self.storage).get_runtime_source(&preview_plan.source_id)?;
+        let source =
+            SourceService::new(self.storage).get_runtime_source(&preview_plan.source_id)?;
         let environment = resolve_source_environment(&source);
         let preview_sql_joined = preview_plan
             .preview_items
@@ -362,7 +362,9 @@ impl<'a> QueryService<'a> {
         )? {
             Ok(permit) => permit,
             Err(SqlGuardDecision::RequireConfirmation { reason, .. }) => {
-                return Err(AppError::Biz(format!("PROD_CONFIRMATION_REQUIRED:{reason}")));
+                return Err(AppError::Biz(format!(
+                    "PROD_CONFIRMATION_REQUIRED:{reason}"
+                )));
             }
             Err(_) => {
                 return Err(AppError::Biz("变更被安全网关拦截。".to_string()));
@@ -488,7 +490,9 @@ impl<'a> QueryService<'a> {
         )? {
             Ok(permit) => permit,
             Err(SqlGuardDecision::RequireConfirmation { reason, .. }) => {
-                return Err(AppError::Biz(format!("PROD_CONFIRMATION_REQUIRED:{reason}")));
+                return Err(AppError::Biz(format!(
+                    "PROD_CONFIRMATION_REQUIRED:{reason}"
+                )));
             }
             Err(_) => return Err(AppError::Biz("批量保存被安全网关拦截。".to_string())),
         };
@@ -572,7 +576,9 @@ impl<'a> QueryService<'a> {
         )? {
             Ok(permit) => permit,
             Err(SqlGuardDecision::RequireConfirmation { reason, .. }) => {
-                return Err(AppError::Biz(format!("PROD_CONFIRMATION_REQUIRED:{reason}")));
+                return Err(AppError::Biz(format!(
+                    "PROD_CONFIRMATION_REQUIRED:{reason}"
+                )));
             }
             Err(_) => return Err(AppError::Biz("删除记录被安全网关拦截。".to_string())),
         };
@@ -670,7 +676,9 @@ impl<'a> QueryService<'a> {
         )? {
             Ok(permit) => permit,
             Err(SqlGuardDecision::RequireConfirmation { reason, .. }) => {
-                return Err(AppError::Biz(format!("PROD_CONFIRMATION_REQUIRED:{reason}")));
+                return Err(AppError::Biz(format!(
+                    "PROD_CONFIRMATION_REQUIRED:{reason}"
+                )));
             }
             Err(_) => return Err(AppError::Biz("批量保存被安全网关拦截。".to_string())),
         };

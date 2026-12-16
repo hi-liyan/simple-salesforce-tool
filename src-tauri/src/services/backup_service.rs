@@ -194,13 +194,22 @@ impl BackupService {
         )
         .await;
 
-        // 无论备份成功还是取消，都主动释放只读快照事务。
-        let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
+        // 无论备份成功还是取消，都主动释放只读快照事务（走文本协议避免 MySQL 1295 错误）。
+        let _ = sqlx::Executor::execute(&mut *conn, "COMMIT").await;
 
         let exported_rows = match dump_result {
             Ok(rows) => rows,
             Err(err) => {
-                record_backup_audit(storage, source, &request, total_tables, 0, started_at, false, &err.to_string())?;
+                record_backup_audit(
+                    storage,
+                    source,
+                    &request,
+                    total_tables,
+                    0,
+                    started_at,
+                    false,
+                    &err.to_string(),
+                )?;
                 return Err(err);
             }
         };
@@ -222,7 +231,16 @@ impl BackupService {
         let file_size_bytes = std::fs::metadata(target_path).map(|m| m.len()).unwrap_or(0);
         let duration_ms = started_at.elapsed().as_millis() as u64;
 
-        record_backup_audit(storage, source, &request, total_tables, exported_rows, started_at, true, "")?;
+        record_backup_audit(
+            storage,
+            source,
+            &request,
+            total_tables,
+            exported_rows,
+            started_at,
+            true,
+            "",
+        )?;
 
         emit_progress(BackupProgressPayload {
             task_id: request.task_id.clone(),
@@ -377,8 +395,9 @@ where
                 if cancel_flag.load(Ordering::Relaxed) {
                     return Err(AppError::Biz("BACKUP_CANCELLED".to_string()));
                 }
-                let row = row_res
-                    .map_err(|err| AppError::Db(format!("流式读取表 `{table_name}` 数据失败: {err}")))?;
+                let row = row_res.map_err(|err| {
+                    AppError::Db(format!("流式读取表 `{table_name}` 数据失败: {err}"))
+                })?;
 
                 if columns.is_empty() {
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
@@ -401,7 +420,12 @@ where
                 total_exported_rows += 1;
 
                 if batch_tuples.len() >= batch_size {
-                    flush_backup_insert_batch(&mut writer, &escaped_table, &columns, &mut batch_tuples)?;
+                    flush_backup_insert_batch(
+                        &mut writer,
+                        &escaped_table,
+                        &columns,
+                        &mut batch_tuples,
+                    )?;
                 }
                 if table_rows % 1000 == 0 {
                     emit_progress(BackupProgressPayload {
@@ -419,11 +443,15 @@ where
             }
 
             if !batch_tuples.is_empty() {
-                flush_backup_insert_batch(&mut writer, &escaped_table, &columns, &mut batch_tuples)?;
+                flush_backup_insert_batch(
+                    &mut writer,
+                    &escaped_table,
+                    &columns,
+                    &mut batch_tuples,
+                )?;
             }
             if table_rows > 0 {
-                writeln!(writer)
-                    .map_err(|err| AppError::Biz(format!("写入空行失败: {err}")))?;
+                writeln!(writer).map_err(|err| AppError::Biz(format!("写入空行失败: {err}")))?;
             }
         }
     }
@@ -464,7 +492,11 @@ fn flush_backup_insert_batch(
 }
 
 /// 格式化备份单元格 SQL 字面量：BLOB/BINARY 使用十六进制 `0x...` 无损还原，其余按类型转义。
-fn format_backup_cell_literal(row: &sqlx::mysql::MySqlRow, col_name: &str, type_name: &str) -> String {
+fn format_backup_cell_literal(
+    row: &sqlx::mysql::MySqlRow,
+    col_name: &str,
+    type_name: &str,
+) -> String {
     if type_name.contains("blob") || type_name.contains("binary") || type_name == "bit" {
         if let Ok(opt_bytes) = row.try_get::<Option<Vec<u8>>, _>(col_name) {
             return match opt_bytes {

@@ -16,7 +16,9 @@ pub fn validate_skill_id(id: &str) -> Result<(), AppError> {
         || id.starts_with('-')
         || id.ends_with('-')
     {
-        return Err(AppError::Biz("Skill ID 仅允许小写字母、数字与连字符（-）".to_string()));
+        return Err(AppError::Biz(
+            "Skill ID 仅允许小写字母、数字与连字符（-）".to_string(),
+        ));
     }
     Ok(())
 }
@@ -30,11 +32,16 @@ pub fn resolve_safe_skill_file(
     validate_skill_id(skill_id)?;
     let rel = Path::new(rel_path);
     if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
-        return Err(AppError::Biz("非法文件路径，禁止越出 Skill 目录".to_string()));
+        return Err(AppError::Biz(
+            "非法文件路径，禁止越出 Skill 目录".to_string(),
+        ));
     }
     Ok(library_root.join(skill_id).join(rel))
 }
@@ -42,7 +49,10 @@ pub fn resolve_safe_skill_file(
 /// 渲染标准 `SKILL.md`（YAML frontmatter + Markdown 正文）。
 pub fn render_skill_md(name: &str, description: &str, body: &str) -> String {
     let clean_desc = description.replace('\n', " ").trim().to_string();
-    format!("---\nname: {name}\ndescription: {clean_desc}\n---\n\n{}\n", body.trim_start())
+    format!(
+        "---\nname: {name}\ndescription: {clean_desc}\n---\n\n{}\n",
+        body.trim_start()
+    )
 }
 
 /// 拆分 YAML frontmatter 中的 description 与正文。
@@ -54,7 +64,10 @@ pub fn split_frontmatter(raw: &str) -> (String, String) {
             let body = rest[idx + 5..].trim_start().to_string();
             let desc = header
                 .lines()
-                .find_map(|line| line.strip_prefix("description:").map(|v| v.trim().to_string()))
+                .find_map(|line| {
+                    line.strip_prefix("description:")
+                        .map(|v| v.trim().to_string())
+                })
                 .unwrap_or_default();
             return (desc, body);
         }

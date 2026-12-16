@@ -1,5 +1,6 @@
 use tauri::{Manager, State};
 
+use super::common::*;
 use crate::ai::orchestrator::AiOrchestrator;
 use crate::app_state::AppState;
 use crate::command_storage as db;
@@ -9,7 +10,6 @@ use crate::models::{
     CliPathStatus, LlmSettings, LlmSettingsView, SaveLlmSettingsPayload,
 };
 use crate::sf_cli;
-use super::common::*;
 
 /// 获取 Salesforce CLI 路径配置与自动探测结果。
 #[tauri::command]
@@ -374,8 +374,9 @@ fn migrate_legacy_llm_settings_if_needed(state: &State<'_, AppState>) -> Result<
 /// 读取 LLM 设置,未配置时返回默认值（优先读取加密 ai_configs）。
 fn read_llm_settings(state: &State<'_, AppState>) -> Result<LlmSettings, String> {
     let _ = migrate_legacy_llm_settings_if_needed(state);
-    if let Some((cfg, key)) = crate::storage::ai_repo::get_ai_config_with_secret(&state.storage, None)
-        .map_err(AppError::to_string_error)?
+    if let Some((cfg, key)) =
+        crate::storage::ai_repo::get_ai_config_with_secret(&state.storage, None)
+            .map_err(AppError::to_string_error)?
     {
         return Ok(LlmSettings {
             provider: cfg.provider,
@@ -430,4 +431,3 @@ const TOOL_SEARCH_OBJECT_FIELDS: &str = "search_salesforce_object_fields";
 const TOOL_GET_FIELD_METADATA: &str = "get_salesforce_field_metadata";
 /// LLM 工具:获取对象关系图。
 const TOOL_GET_OBJECT_RELATIONSHIP_GRAPH: &str = "get_salesforce_object_relationship_graph";
-

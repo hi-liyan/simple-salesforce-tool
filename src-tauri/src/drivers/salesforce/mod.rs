@@ -168,11 +168,7 @@ impl DataSourceDriver for SalesforceDriver {
         object_name: &'a str,
         values: HashMap<String, Value>,
     ) -> BoxFuture<'a, Result<String, AppError>> {
-        Box::pin(async move {
-            self.client
-                .create_record(source, object_name, values)
-                .await
-        })
+        Box::pin(async move { self.client.create_record(source, object_name, values).await })
     }
 
     fn save_records<'a>(

@@ -1012,22 +1012,29 @@ impl MySqlProvider {
         let mut session = manager
             .take_or_init_console_session(session_id, &source.id, default_mode)
             .await;
+        let mut tx_err: Option<AppError> = None;
         if session.in_transaction {
             if let Some(conn) = session.conn.as_mut() {
-                sqlx::query("COMMIT")
-                    .execute(&mut **conn)
-                    .await
-                    .map_err(|err| AppError::Db(format!("提交 MySQL 事务失败: {err}")))?;
-                let _ = sqlx::query("SET autocommit = 1").execute(&mut **conn).await;
+                // 行内注释：事务控制语句走文本协议 COM_QUERY，且报错不提前 ? 返回以保留会话。
+                if let Err(err) = sqlx::Executor::execute(&mut **conn, "COMMIT").await {
+                    tx_err = Some(AppError::Db(format!("提交 MySQL 事务失败: {err}")));
+                } else {
+                    let _ = sqlx::Executor::execute(&mut **conn, "SET autocommit = 1").await;
+                }
             }
-            session.in_transaction = false;
-            session.uncommitted_sqls.clear();
-            session.conn = None;
+            if tx_err.is_none() {
+                session.in_transaction = false;
+                session.uncommitted_sqls.clear();
+                session.conn = None;
+            }
         }
         let status = session.to_status(session_id);
         manager
             .put_console_session(session_id.to_string(), session)
             .await;
+        if let Some(err) = tx_err {
+            return Err(err);
+        }
         Ok(status)
     }
 
@@ -1044,22 +1051,29 @@ impl MySqlProvider {
         let mut session = manager
             .take_or_init_console_session(session_id, &source.id, default_mode)
             .await;
+        let mut tx_err: Option<AppError> = None;
         if session.in_transaction {
             if let Some(conn) = session.conn.as_mut() {
-                sqlx::query("ROLLBACK")
-                    .execute(&mut **conn)
-                    .await
-                    .map_err(|err| AppError::Db(format!("回滚 MySQL 事务失败: {err}")))?;
-                let _ = sqlx::query("SET autocommit = 1").execute(&mut **conn).await;
+                // 行内注释：事务控制语句走文本协议 COM_QUERY，且报错不提前 ? 返回以保留会话。
+                if let Err(err) = sqlx::Executor::execute(&mut **conn, "ROLLBACK").await {
+                    tx_err = Some(AppError::Db(format!("回滚 MySQL 事务失败: {err}")));
+                } else {
+                    let _ = sqlx::Executor::execute(&mut **conn, "SET autocommit = 1").await;
+                }
             }
-            session.in_transaction = false;
-            session.uncommitted_sqls.clear();
-            session.conn = None;
+            if tx_err.is_none() {
+                session.in_transaction = false;
+                session.uncommitted_sqls.clear();
+                session.conn = None;
+            }
         }
         let status = session.to_status(session_id);
         manager
             .put_console_session(session_id.to_string(), session)
             .await;
+        if let Some(err) = tx_err {
+            return Err(err);
+        }
         Ok(status)
     }
 

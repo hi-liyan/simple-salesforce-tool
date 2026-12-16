@@ -311,7 +311,10 @@ pub trait DataSourceDriver: Send + Sync {
     }
 
     /// 关闭或重置指定控制台会话（存在未提交事务时自动回滚并释放连接）。
-    fn close_console_session<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<(), AppError>> {
+    fn close_console_session<'a>(
+        &'a self,
+        _session_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
         Box::pin(async { Ok(()) })
     }
 
@@ -357,7 +360,10 @@ pub trait DataSourceDriver: Send + Sync {
         _deletes: Vec<String>,
     ) -> BoxFuture<
         'a,
-        Result<Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>, AppError>,
+        Result<
+            Option<Vec<crate::services::mutation_plan_service::CompiledMutationStatement>>,
+            AppError,
+        >,
     > {
         Box::pin(async { Ok(None) })
     }

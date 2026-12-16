@@ -379,10 +379,14 @@ fn evaluate_single_statement(tokens: &[String], ctx: &SqlGuardContext) -> SqlGua
             reason: "SQL 语句不能为空".to_string(),
         };
     };
-    if tokens.iter().any(|tok| tok == "__MYSQL_CONDITIONAL_COMMENT__") {
+    if tokens
+        .iter()
+        .any(|tok| tok == "__MYSQL_CONDITIONAL_COMMENT__")
+    {
         return SqlGuardDecision::Deny {
             statement_type: "CONDITIONAL_COMMENT".to_string(),
-            reason: "检测到 MySQL 可执行条件注释语法 `/*! ... */`，安全网关已拒绝执行。".to_string(),
+            reason: "检测到 MySQL 可执行条件注释语法 `/*! ... */`，安全网关已拒绝执行。"
+                .to_string(),
         };
     }
     let statement_type = first.clone();
@@ -433,7 +437,9 @@ fn evaluate_single_statement(tokens: &[String], ctx: &SqlGuardContext) -> SqlGua
         return SqlGuardDecision::RequireConfirmation {
             statement_type: statement_type.clone(),
             risk_level: SqlRiskLevel::High,
-            reason: format!("检测到无 WHERE 条件的 `{statement_type}` 全表变更语句，请确认后再执行。"),
+            reason: format!(
+                "检测到无 WHERE 条件的 `{statement_type}` 全表变更语句，请确认后再执行。"
+            ),
         };
     }
 
@@ -457,11 +463,8 @@ fn is_strictly_read_only_tokens(tokens: &[String]) -> bool {
     let Some(first) = tokens.first() else {
         return false;
     };
-    let contains_pair = |a: &str, b: &str| {
-        tokens
-            .windows(2)
-            .any(|pair| pair[0] == a && pair[1] == b)
-    };
+    let contains_pair =
+        |a: &str, b: &str| tokens.windows(2).any(|pair| pair[0] == a && pair[1] == b);
     let contains_mutating_keyword = tokens.iter().any(|tok| {
         matches!(
             tok.as_str(),

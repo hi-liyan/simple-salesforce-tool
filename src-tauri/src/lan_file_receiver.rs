@@ -21,8 +21,7 @@ use uuid::Uuid;
 use crate::app_state::{ensure_data_dir, AppState};
 
 /// 上传页面模板：供手机、平板和桌面浏览器直接访问上传文件。
-const LAN_FILE_RECEIVER_PAGE_HTML: &str =
-    include_str!("../assets/lan-file-receiver.html");
+const LAN_FILE_RECEIVER_PAGE_HTML: &str = include_str!("../assets/lan-file-receiver.html");
 /// 接收根目录名称：位于应用数据目录下。
 const LAN_FILE_RECEIVER_ROOT_DIR: &str = "lan-file-receiver";
 /// 接收文件目录名称：每个文件使用独立子目录承载元数据与载荷。
@@ -198,9 +197,10 @@ pub async fn start_lan_file_receiver(
     });
 
     tauri::async_runtime::spawn(async move {
-        let server = axum::serve(listener, router.into_make_service()).with_graceful_shutdown(async move {
-            let _ = shutdown_receiver.await;
-        });
+        let server =
+            axum::serve(listener, router.into_make_service()).with_graceful_shutdown(async move {
+                let _ = shutdown_receiver.await;
+            });
         if let Err(error) = server.await {
             eprintln!("局域网文件接收服务异常退出: {error}");
         }
@@ -225,7 +225,10 @@ fn build_lan_file_receiver_router() -> Router<LanFileReceiverServerState> {
         .route("/", get(render_lan_file_receiver_page))
         .route("/api/upload", post(handle_lan_file_upload))
         .route("/files/{file_id}/preview", get(handle_file_preview_request))
-        .route("/files/{file_id}/download", get(handle_file_download_request))
+        .route(
+            "/files/{file_id}/download",
+            get(handle_file_download_request),
+        )
         .layer(DefaultBodyLimit::max(LAN_FILE_RECEIVER_BODY_LIMIT_BYTES))
 }
 
@@ -251,7 +254,9 @@ pub fn get_lan_file_receiver_status(
 
 /// 列出已经接收的全部文件：按时间倒序返回。
 #[tauri::command]
-pub fn list_lan_file_receiver_files(app: tauri::AppHandle) -> Result<Vec<LanFileReceiverItem>, String> {
+pub fn list_lan_file_receiver_files(
+    app: tauri::AppHandle,
+) -> Result<Vec<LanFileReceiverItem>, String> {
     let items_dir = ensure_lan_file_receiver_items_dir(&app)?;
     list_lan_file_receiver_items(&items_dir)
 }
@@ -303,7 +308,10 @@ pub async fn read_lan_file_receiver_preview(
                     text_content: None,
                     data_url: None,
                     truncated: false,
-                    preview_message: Some("图片体积较大，当前仅展示文件信息，请在本机浏览器中打开上传页或导出查看。".to_string()),
+                    preview_message: Some(
+                        "图片体积较大，当前仅展示文件信息，请在本机浏览器中打开上传页或导出查看。"
+                            .to_string(),
+                    ),
                 });
             }
 
@@ -334,17 +342,16 @@ pub async fn read_lan_file_receiver_preview(
             text_content: None,
             data_url: None,
             truncated: false,
-            preview_message: Some("当前文件类型暂不支持内嵌预览，可保留在列表中继续管理。".to_string()),
+            preview_message: Some(
+                "当前文件类型暂不支持内嵌预览，可保留在列表中继续管理。".to_string(),
+            ),
         }),
     }
 }
 
 /// 删除单个已接收文件。
 #[tauri::command]
-pub fn delete_lan_file_receiver_file(
-    app: tauri::AppHandle,
-    file_id: String,
-) -> Result<(), String> {
+pub fn delete_lan_file_receiver_file(app: tauri::AppHandle, file_id: String) -> Result<(), String> {
     let items_dir = ensure_lan_file_receiver_items_dir(&app)?;
     let target_dir = items_dir.join(file_id.trim());
     if target_dir.exists() {
@@ -358,14 +365,13 @@ pub fn delete_lan_file_receiver_file(
 #[tauri::command]
 pub fn clear_lan_file_receiver_files(app: tauri::AppHandle) -> Result<(), String> {
     let items_dir = ensure_lan_file_receiver_items_dir(&app)?;
-    let read_dir = std::fs::read_dir(&items_dir)
-        .map_err(|error| format!("读取接收目录失败: {error}"))?;
+    let read_dir =
+        std::fs::read_dir(&items_dir).map_err(|error| format!("读取接收目录失败: {error}"))?;
     for entry in read_dir {
         let entry = entry.map_err(|error| format!("遍历接收目录失败: {error}"))?;
         let path = entry.path();
         if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-                .map_err(|error| format!("删除接收文件失败: {error}"))?;
+            std::fs::remove_dir_all(&path).map_err(|error| format!("删除接收文件失败: {error}"))?;
         }
     }
     Ok(())
@@ -399,10 +405,12 @@ async fn handle_lan_file_upload(
     let mut saved_files: Vec<LanFileReceiverItem> = Vec::new();
 
     loop {
-        let Some(field) = multipart
-            .next_field()
-            .await
-            .map_err(|error| (StatusCode::BAD_REQUEST, format!("解析上传表单失败: {error}")))?
+        let Some(field) = multipart.next_field().await.map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("解析上传表单失败: {error}"),
+            )
+        })?
         else {
             break;
         };
@@ -413,14 +421,13 @@ async fn handle_lan_file_upload(
                 .map(|value| value.trim())
                 .unwrap_or("unnamed.bin"),
         );
-        let mime_type = normalize_mime_type(
-            field.content_type(),
-            &original_name,
-        );
-        let bytes = field
-            .bytes()
-            .await
-            .map_err(|error| (StatusCode::BAD_REQUEST, format!("读取上传文件失败: {error}")))?;
+        let mime_type = normalize_mime_type(field.content_type(), &original_name);
+        let bytes = field.bytes().await.map_err(|error| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("读取上传文件失败: {error}"),
+            )
+        })?;
 
         let meta = persist_uploaded_file(&state.items_dir, &original_name, &mime_type, &bytes)
             .await
@@ -429,7 +436,10 @@ async fn handle_lan_file_upload(
     }
 
     if saved_files.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "未检测到可保存的文件，请先选择文件后再上传。".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "未检测到可保存的文件，请先选择文件后再上传。".to_string(),
+        ));
     }
 
     let _ = state.app_handle.emit(
@@ -473,7 +483,11 @@ async fn build_file_http_response(
     let bytes = tokio::fs::read(&file_path)
         .await
         .map_err(|error| (StatusCode::NOT_FOUND, format!("读取文件失败: {error}")))?;
-    let disposition = if force_download { "attachment" } else { "inline" };
+    let disposition = if force_download {
+        "attachment"
+    } else {
+        "inline"
+    };
 
     let mut response = Response::new(Body::from(bytes));
     response.headers_mut().insert(
@@ -512,8 +526,8 @@ fn build_lan_file_receiver_status(
 
 /// 列出磁盘上的已接收文件，并按时间倒序排序。
 fn list_lan_file_receiver_items(items_dir: &Path) -> Result<Vec<LanFileReceiverItem>, String> {
-    let read_dir = std::fs::read_dir(items_dir)
-        .map_err(|error| format!("读取接收目录失败: {error}"))?;
+    let read_dir =
+        std::fs::read_dir(items_dir).map_err(|error| format!("读取接收目录失败: {error}"))?;
     let mut items: Vec<LanFileReceiverItem> = Vec::new();
 
     for entry in read_dir {
@@ -584,7 +598,11 @@ async fn persist_uploaded_file(
 /// 读取指定 ID 的元数据。
 fn read_lan_file_meta_by_id(items_dir: &Path, file_id: &str) -> Result<StoredLanFileMeta, String> {
     let normalized_id = file_id.trim();
-    if normalized_id.is_empty() || normalized_id.contains("..") || normalized_id.contains('/') || normalized_id.contains('\\') {
+    if normalized_id.is_empty()
+        || normalized_id.contains("..")
+        || normalized_id.contains('/')
+        || normalized_id.contains('\\')
+    {
         return Err("文件标识无效。".to_string());
     }
     read_lan_file_meta(&items_dir.join(normalized_id))
@@ -621,8 +639,8 @@ fn ensure_lan_file_receiver_items_dir(app: &AppHandle) -> Result<PathBuf, String
 
 /// 收集当前主机可用于局域网访问的 IPv4 地址。
 fn collect_lan_access_urls(port: u16) -> Result<Vec<LanFileReceiverAddress>, String> {
-    let raw_interfaces = list_afinet_netifas()
-        .map_err(|error| format!("读取本机 IPv4 地址失败: {error}"))?;
+    let raw_interfaces =
+        list_afinet_netifas().map_err(|error| format!("读取本机 IPv4 地址失败: {error}"))?;
     let mut addresses: Vec<(String, Ipv4Addr)> = raw_interfaces
         .into_iter()
         .filter_map(|(label, ip)| match ip {
@@ -672,7 +690,10 @@ pub fn sanitize_upload_file_name(raw_name: &str) -> String {
     for character in raw_file_name.chars() {
         let should_replace = character.is_control()
             || character.is_whitespace()
-            || matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+            || matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            );
         if should_replace {
             if !previous_is_separator {
                 normalized.push('_');
@@ -789,17 +810,13 @@ fn normalize_mime_type(raw_mime_type: Option<&str>, file_name: &str) -> String {
 fn build_content_disposition(disposition: &str, file_name: &str) -> String {
     let escaped_ascii_name = sanitize_upload_file_name(file_name);
     let encoded_name = urlencoding::encode(file_name);
-    format!(
-        "{disposition}; filename=\"{escaped_ascii_name}\"; filename*=UTF-8''{encoded_name}"
-    )
+    format!("{disposition}; filename=\"{escaped_ascii_name}\"; filename*=UTF-8''{encoded_name}")
 }
 
 /// 判断 IPv4 是否属于常见局域网私网地址段。
 fn is_private_ipv4(ip: &Ipv4Addr) -> bool {
     let [first, second, ..] = ip.octets();
-    first == 10
-        || (first == 172 && (16..=31).contains(&second))
-        || (first == 192 && second == 168)
+    first == 10 || (first == 172 && (16..=31).contains(&second)) || (first == 192 && second == 168)
 }
 
 impl LanFilePreviewKind {
