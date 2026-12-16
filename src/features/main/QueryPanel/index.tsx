@@ -47,32 +47,41 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
   // 工作区焦点变化时：确保当前激活 Tab 被纳入常驻挂载集合。
   useEffect(() => {
     if (!viewState.activeWorkspaceTabId) return;
-    setMountedWorkspaceTabIds((current) => {
-      if (current.includes(viewState.activeWorkspaceTabId)) return current;
-      return [...current, viewState.activeWorkspaceTabId];
-    });
+    const timer = window.setTimeout(() => {
+      setMountedWorkspaceTabIds((current) => {
+        if (current.includes(viewState.activeWorkspaceTabId)) return current;
+        return [...current, viewState.activeWorkspaceTabId];
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [viewState.activeWorkspaceTabId]);
 
   // Tab 列表变化时：移除已关闭 Tab 的常驻挂载记录，避免内存与事件监听泄漏。
   useEffect(() => {
     const aliveSet = new Set(viewState.workspaceTabs.map((tab) => tab.id));
-    setMountedWorkspaceTabIds((current) => {
-      // 关键修复：双击侧边栏打开对象时，会先写入 activeWorkspaceTabId，再异步把新 tab 追加到 workspaceTabs。
-      // 若这里直接按 aliveSet 过滤，会把“刚激活但尚未出现在 workspaceTabs 的 tabId”删掉，导致 pane 未挂载而出现空白。
-      const next = current.filter((tabId) => aliveSet.has(tabId) || tabId === viewState.activeWorkspaceTabId);
-      // 当 activeWorkspaceTabId 已出现在 workspaceTabs 时，确保它一定被纳入常驻挂载集合（即使 active 没变化）。
-      if (viewState.activeWorkspaceTabId && aliveSet.has(viewState.activeWorkspaceTabId) && !next.includes(viewState.activeWorkspaceTabId)) {
-        return [...next, viewState.activeWorkspaceTabId];
-      }
-      return next;
-    });
-  }, [viewState.workspaceTabs]);
+    const timer = window.setTimeout(() => {
+      setMountedWorkspaceTabIds((current) => {
+        // 关键修复：双击侧边栏打开对象时，会先写入 activeWorkspaceTabId，再异步把新 tab 追加到 workspaceTabs。
+        // 若这里直接按 aliveSet 过滤，会把“刚激活但尚未出现在 workspaceTabs 的 tabId”删掉，导致 pane 未挂载而出现空白。
+        const next = current.filter((tabId) => aliveSet.has(tabId) || tabId === viewState.activeWorkspaceTabId);
+        // 当 activeWorkspaceTabId 已出现在 workspaceTabs 时，确保它一定被纳入常驻挂载集合（即使 active 没变化）。
+        if (viewState.activeWorkspaceTabId && aliveSet.has(viewState.activeWorkspaceTabId) && !next.includes(viewState.activeWorkspaceTabId)) {
+          return [...next, viewState.activeWorkspaceTabId];
+        }
+        return next;
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [viewState.workspaceTabs, viewState.activeWorkspaceTabId]);
 
   // 外部持久化宽度变化时同步本地草稿；拖拽过程中保留本地实时宽度，避免被外部值打断手感。
   useEffect(() => {
     if (draggingSidebarResize) return;
     sidebarWidthDraftRef.current = viewState.soqlSidebarWidth;
-    setSidebarWidthDraft(viewState.soqlSidebarWidth);
+    const timer = window.setTimeout(() => {
+      setSidebarWidthDraft(viewState.soqlSidebarWidth);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [draggingSidebarResize, viewState.soqlSidebarWidth]);
 
   // 左侧侧边栏拖拽调整宽度：体验对齐“字段与 Field”抽屉的交互。
@@ -321,6 +330,7 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
                   onCloseAllTabs={actions.onCloseAllTabs}
                   onCreateRecord={actions.onCreateRecord}
                   onDeleteCheckedRecords={actions.onDeleteCheckedRecords}
+                  onDeleteRecord={actions.onDeleteRecord}
                   onApplyPendingChanges={actions.onApplyPendingChanges}
                   onDiscardPendingChanges={actions.onDiscardPendingChanges}
                   onToggleDrawer={actions.onToggleDrawer}

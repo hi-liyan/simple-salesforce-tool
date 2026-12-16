@@ -165,6 +165,8 @@ type DataQueryTabPaneProps = {
   onCloseAllTabs: () => void;
   onCreateRecord: () => void;
   onDeleteCheckedRecords: () => void;
+  // 右键菜单标记或取消标记单条记录待删除。
+  onDeleteRecord: (recordId: string) => void;
   // 执行更新：携带两阶段计划凭据（planId/planHash）或预览 SQL，确保所见即所执。
   onApplyPendingChanges: (options?: {
     mysqlPreviewItems?: MutationPreviewItem[];
@@ -704,6 +706,7 @@ export function DataQueryTabPane({
   onCloseAllTabs,
   onCreateRecord,
   onDeleteCheckedRecords,
+  onDeleteRecord,
   onApplyPendingChanges,
   onDiscardPendingChanges,
   onToggleDrawer,
@@ -728,6 +731,18 @@ export function DataQueryTabPane({
 }: DataQueryTabPaneProps) {
   // 根据数据源类型切换查询栏布局（MySQL 使用 SQL 手工排序表达式）。
   const isMysqlSource = (selectedSourceType || "salesforce").toLowerCase() === "mysql";
+  // 当前数据源驱动与交互式事务支持能力。
+  const activeDriver = getDataSourceDriver(activeTab?.sourceType || selectedSourceType);
+  const supportsInteractiveTx = activeDriver.capabilities.supportsInteractiveTransaction;
+  const dataTxSessionId = activeTab?.bindingKey ? `data:${activeTab.bindingKey}` : "";
+  // 数据查询页交互式事务状态（仅支持交互式事务的数据源启用）。
+  const [txStatus, setTxStatus] = useState<{
+    mode: "auto" | "manual" | "smart";
+    inTransaction: boolean;
+    uncommittedSqls: string[];
+  }>({ mode: "auto", inTransaction: false, uncommittedSqls: [] });
+  // 事务操作请求中状态。
+  const [txBusy, setTxBusy] = useState(false);
   // 数据导出弹窗开关。
   const [exportModalOpen, setExportModalOpen] = useState(false);
   // MySQL 结果集可更新性：从当前执行 SQL 与 describe 中保守推导编辑能力。
@@ -1188,11 +1203,124 @@ export function DataQueryTabPane({
     }); // 行内注释：确认后仍保留当前分页位置，仅重查同一页结果。
   }
 
+  // 支持 Ctrl+R（Windows/Linux）与 Cmd+R（macOS）快捷刷新当前查询结果。
+  const refreshHandlerRef = useRef(handleRefreshCurrentQuery);
+  refreshHandlerRef.current = handleRefreshCurrentQuery;
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isRefreshShortcut =
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "r";
+      if (!isRefreshShortcut) return;
+      event.preventDefault(); // 行内注释：阻止 WebView 触发整页刷新，改由数据查询页局部刷新。
+      refreshHandlerRef.current();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   // 仅撤销修改：保留当前查询结果与分页位置，不触发重新查询。
   function handleDiscardPendingChangesOnly() {
     if (!activeTab || activeTab.loading) return;
     setRefreshConfirmOpen(false);
     onDiscardPendingChanges(); // 行内注释：只撤回当前未提交修改，不触发重新查询。
+  }
+
+  // 拉取并同步当前数据查询 Tab 的交互式事务状态。
+  useEffect(() => {
+    if (!supportsInteractiveTx || !selectedSourceId || !dataTxSessionId) {
+      const timer = window.setTimeout(() => {
+        setTxStatus({ mode: "auto", inTransaction: false, uncommittedSqls: [] });
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+
+    let active = true;
+    const syncTxStatus = async () => {
+      try {
+        const status = await api.getConsoleTransactionStatus(selectedSourceId, dataTxSessionId);
+        if (!active) return;
+        setTxStatus({
+          mode: status.mode,
+          inTransaction: status.inTransaction,
+          uncommittedSqls: status.uncommittedSqls || []
+        });
+      } catch {
+        // 忽略读取异常，保持界面可用。
+      }
+    };
+    void syncTxStatus();
+
+    const handleTxChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+      if (!detail?.sessionId || detail.sessionId === dataTxSessionId) {
+        void syncTxStatus();
+      }
+    };
+    window.addEventListener("query:data-tx-status-changed", handleTxChanged);
+    return () => {
+      active = false;
+      window.removeEventListener("query:data-tx-status-changed", handleTxChanged);
+    };
+  }, [supportsInteractiveTx, selectedSourceId, dataTxSessionId]);
+
+  // 切换数据查询页事务模式（Auto / Manual / Smart）。
+  async function handleChangeTxMode(nextMode: "auto" | "manual" | "smart") {
+    if (!selectedSourceId || !dataTxSessionId) return;
+    setTxBusy(true);
+    try {
+      const status = await api.setConsoleTransactionMode(selectedSourceId, dataTxSessionId, nextMode);
+      setTxStatus({
+        mode: status.mode,
+        inTransaction: status.inTransaction,
+        uncommittedSqls: status.uncommittedSqls || []
+      });
+    } catch (error) {
+      onShowMessage(`切换事务模式失败：${String(error)}`);
+    } finally {
+      setTxBusy(false);
+    }
+  }
+
+  // 提交当前数据查询页挂起事务（COMMIT）。
+  async function handleCommitTx() {
+    if (!selectedSourceId || !dataTxSessionId) return;
+    setTxBusy(true);
+    try {
+      const status = await api.commitConsoleTransaction(selectedSourceId, dataTxSessionId);
+      setTxStatus({
+        mode: status.mode,
+        inTransaction: status.inTransaction,
+        uncommittedSqls: status.uncommittedSqls || []
+      });
+      onShowMessage("事务已提交 (COMMIT)。");
+    } catch (error) {
+      onShowMessage(`提交事务失败：${String(error)}`);
+    } finally {
+      setTxBusy(false);
+    }
+  }
+
+  // 回滚当前数据查询页挂起事务（ROLLBACK）并刷新当前页数据。
+  async function handleRollbackTx() {
+    if (!selectedSourceId || !dataTxSessionId) return;
+    setTxBusy(true);
+    try {
+      const status = await api.rollbackConsoleTransaction(selectedSourceId, dataTxSessionId);
+      setTxStatus({
+        mode: status.mode,
+        inTransaction: status.inTransaction,
+        uncommittedSqls: status.uncommittedSqls || []
+      });
+      onShowMessage("事务已回滚 (ROLLBACK)，正在刷新当前数据...");
+      onQuery({ offset: currentResultOffset });
+    } catch (error) {
+      onShowMessage(`回滚事务失败：${String(error)}`);
+    } finally {
+      setTxBusy(false);
+    }
   }
 
   // 工作区弹窗挂载点：使用页面级 portal，避免右侧 pane 的 z-index stacking context 盖不住左侧搜索框。
@@ -1496,7 +1624,7 @@ export function DataQueryTabPane({
               loading={activeTab.loading}
               backgroundColor={toolbarBackgroundColor}
               onRefresh={handleRefreshCurrentQuery}
-              refreshTitle="刷新当前查询"
+              refreshTitle="刷新当前查询 (Ctrl+R / ⌘R)"
               pagination={{
                 totalSize: activeTab.result.totalSize,
                 loadedRowCount: activeTab.result.records.length,
@@ -1539,6 +1667,19 @@ export function DataQueryTabPane({
               showLogsButton={true}
               logsActive={activeTab.showLogs}
               onToggleLogs={onToggleLogs}
+              transaction={
+                supportsInteractiveTx
+                  ? {
+                      mode: txStatus.mode,
+                      inTransaction: txStatus.inTransaction,
+                      uncommittedCount: txStatus.uncommittedSqls.length,
+                      busy: txBusy,
+                      onChangeMode: (nextMode) => void handleChangeTxMode(nextMode),
+                      onCommit: () => void handleCommitTx(),
+                      onRollback: () => void handleRollbackTx()
+                    }
+                  : undefined
+              }
             />
 
             {/* MySQL 只读原因条：在用户进入编辑前就明确解释为什么当前结果集不能改。 */}
@@ -1583,6 +1724,7 @@ export function DataQueryTabPane({
                 onPageNavigate={handlePageNavigate}
                 onToggleAll={onToggleAllRecords}
                 onEditCell={onEditCell}
+                onDeleteRow={(recordId) => onDeleteRecord(recordId)}
                 onShowMessage={onShowMessage}
               />
             </div>

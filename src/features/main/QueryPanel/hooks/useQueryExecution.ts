@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { api } from "../../../../api";
+import { getDataSourceDriver } from "../../../../drivers/registry";
 import { buildObjectTabBindingKey, ObjectDescribe, QueryResult, TabLog, TabState } from "../../../../types";
 import { resolveExecutedQueryStatementState } from "../../../../components/DataGrid/logic/queryPagination.ts";
 import { resolveQueryExecutionContext } from "../logic/queryExecutionContext.ts";
@@ -196,8 +197,17 @@ export function useQueryExecution({
           sortClause,
           offset
         );
-        // 统一走 v2 受安全网关保护的查询入口，确保所有查询经过 SqlGuard 并落 sql_execution_audit。
-        const guarded = await api.executeGuardedQuery(resolvedSourceId, soql, tabObjectName, false);
+        // 统一走 v2 受安全网关保护的查询入口；支持交互式事务的数据源传入会话 ID 以便读取未提交变更。
+        const supportsInteractiveTx = getDataSourceDriver(resolvedSourceType).capabilities.supportsInteractiveTransaction;
+        const dataSessionId = supportsInteractiveTx ? `data:${tabBindingKey}` : undefined;
+        const guarded = await api.executeGuardedQuery(
+          resolvedSourceId,
+          soql,
+          tabObjectName,
+          false,
+          undefined,
+          dataSessionId
+        );
         if (guarded.status === "confirmation_required" || !guarded.result) {
           throw new Error(String(guarded.guardDecision?.reason || "当前语句需要高危二次确认，请在 SQL 控制台执行。"));
         }

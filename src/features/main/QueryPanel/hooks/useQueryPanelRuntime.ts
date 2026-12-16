@@ -603,6 +603,53 @@ export function useQueryPanelRuntime({
     }
   }, [selectedSourceId, activeTab, selectedSourceType, patchTab, appendTabLog]);
 
+  // 右键菜单标记或取消标记单条记录待删除：仅前端标记，执行保存时提交。
+  const toggleDeleteRecord = useCallback(
+    (recordId: string) => {
+      const normalizedId = String(recordId || "").trim();
+      const resolvedSourceId = activeTab?.sourceId || selectedSourceId;
+      if (!normalizedId || !resolvedSourceId || !activeTab) return;
+      const activeTabBindingKey =
+        activeTab.bindingKey || buildObjectTabBindingKey(activeTab.sourceId || resolvedSourceId, activeTab.objectName);
+      const resolvedSourceType = activeTab.sourceType || selectedSourceType || "salesforce";
+      const mysqlResultUpdateCapability = resolveMysqlResultUpdateCapability({
+        sourceType: resolvedSourceType,
+        objectName: activeTab.objectName,
+        describe: activeTab.describe,
+        queryText: activeTab.currentSoql || ""
+      });
+      if (resolvedSourceType.toLowerCase() === "mysql" && !mysqlResultUpdateCapability.editable) {
+        patchTab(activeTabBindingKey, (item) => ({
+          ...item,
+          notice: { type: "error", message: mysqlResultUpdateCapability.reason }
+        }));
+        return;
+      }
+
+      const alreadyPending = activeTab.pendingDeleteRecordIds.includes(normalizedId);
+      patchTab(activeTabBindingKey, (item) => {
+        const nextPending = alreadyPending
+          ? item.pendingDeleteRecordIds.filter((id) => id !== normalizedId)
+          : Array.from(new Set([...item.pendingDeleteRecordIds, normalizedId]));
+        return {
+          ...item,
+          pendingDeleteRecordIds: nextPending,
+          notice: {
+            type: alreadyPending ? "success" : "warning",
+            message: alreadyPending ? "已取消该行的待删除标记。" : "已标记 1 条记录，保存变更时删除。"
+          }
+        };
+      });
+      appendTabLog(activeTabBindingKey, {
+        action: "DELETE",
+        success: true,
+        request: `recordId=${normalizedId}`,
+        summary: alreadyPending ? "已取消单行待删除标记。" : "已标记单行待删除，待保存提交。"
+      });
+    },
+    [selectedSourceId, activeTab, selectedSourceType, patchTab, appendTabLog]
+  );
+
   // 快速创建一行本地新增记录。
   const createRecordQuickly = useCallback(() => {
     if (!activeTab) return;
@@ -766,10 +813,11 @@ export function useQueryPanelRuntime({
       }
 
       if (isMysqlSource) {
-        // MySQL 下优先按两阶段 planId + planHash 原样执行已预览计划，保障所见即所执。
+        // MySQL 下优先按两阶段 planId + planHash 原样执行已预览计划，并绑定数据查询会话以支持 Manual/Smart 事务。
+        const dataSessionId = `data:${activeTabBindingKey}`;
         const executionResult =
           options?.planId && options?.planHash
-            ? await api.commitMutationPlan(options.planId, options.planHash, options.confirmed)
+            ? await api.commitMutationPlan(options.planId, options.planHash, options.confirmed, dataSessionId)
             : await api.saveRecordsWithDeletes({
                 sourceId: resolvedSourceId,
                 objectName: activeTab.objectName,
@@ -777,6 +825,8 @@ export function useQueryPanelRuntime({
                 updates,
                 deletes
               });
+        // 通知数据查询页刷新会话事务状态（点亮或更新提交/回滚按钮）。
+        window.dispatchEvent(new CustomEvent("query:data-tx-status-changed", { detail: { sessionId: dataSessionId } }));
         const executionLogRequest = buildMysqlMutationTabLogRequest(
           executionResult.items.map((item) => ({
             op: item.op,
@@ -887,6 +937,7 @@ export function useQueryPanelRuntime({
     loadMysqlDdl,
     toggleDrawerForActiveTab,
     deleteCheckedRecords,
+    toggleDeleteRecord,
     createRecordQuickly,
     applyPendingChanges,
     discardPendingChanges

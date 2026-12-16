@@ -336,10 +336,11 @@ impl DataSourceDriver for MySqlDriver {
         source: &'a SalesforceSource,
         _permit: &'a crate::services::sql_guard::ExecutionPermit,
         statements: &'a [crate::services::mutation_plan_service::CompiledMutationStatement],
+        session_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<MutationExecutionResult, AppError>> {
         Box::pin(async move {
             self.inner
-                .execute_compiled_statements(source, statements)
+                .execute_compiled_statements(source, statements, session_id)
                 .await
         })
     }

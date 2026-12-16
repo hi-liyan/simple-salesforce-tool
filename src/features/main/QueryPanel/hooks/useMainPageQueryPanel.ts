@@ -322,6 +322,7 @@ export function useMainPageQueryPanel({
     loadMysqlDdl,
     toggleDrawerForActiveTab,
     deleteCheckedRecords,
+    toggleDeleteRecord,
     createRecordQuickly,
     applyPendingChanges,
     discardPendingChanges
@@ -386,6 +387,13 @@ export function useMainPageQueryPanel({
     if (objectNames.length === 0) return;
 
     const closeSet = new Set(objectNames);
+    tabs.forEach((tab) => {
+      const identity = getTabIdentity(tab);
+      if (closeSet.has(identity) || closeSet.has(tab.objectName)) {
+        // 关闭数据查询 Tab 时清理关联事务会话（存在未提交事务则自动回滚释放连接）。
+        void api.closeConsoleSession(`data:${identity}`).catch(() => {});
+      }
+    });
     Object.keys(noticeTimersRef.current).forEach((tabIdentity) => {
       const matchedTab = tabs.find((tab) => getTabIdentity(tab) === tabIdentity) || null;
       const matched = closeSet.has(tabIdentity) || (matchedTab ? closeSet.has(matchedTab.objectName) : false);
@@ -604,6 +612,7 @@ export function useMainPageQueryPanel({
     closeAllTabs,
     createRecordQuickly,
     deleteCheckedRecords,
+    toggleDeleteRecord,
     applyPendingChanges,
     discardPendingChanges,
     toggleDrawerForActiveTab,

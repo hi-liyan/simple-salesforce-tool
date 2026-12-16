@@ -1324,79 +1324,60 @@ impl MySqlProvider {
         Ok(stmts)
     }
 
-    /// 在单事务中直接执行已缓存的不可变参数化 IR（零重编译，彻底消除预览/执行/审计偏差）。
+    /// 在单事务或指定会话事务中直接执行已缓存的不可变参数化 IR（零重编译，彻底消除预览/执行/审计偏差）。
     pub async fn execute_compiled_statements(
         &self,
         source: &SalesforceSource,
         statements: &[crate::services::mutation_plan_service::CompiledMutationStatement],
+        session_id: Option<&str>,
     ) -> Result<MutationExecutionResult, AppError> {
-        use crate::services::mutation_plan_service::CompiledSqlFragment;
         let config = MySqlSourceConfig::from_source(source)?;
         let pool = self.acquire_pool(source, &config).await?;
+        let normalized_session_id = session_id.map(str::trim).filter(|value| !value.is_empty());
+
+        // 若绑定了交互式会话且当前处于 Manual/Smart 或已挂起事务，则在会话连接上执行并保持事务打开。
+        if let (Some(sid), Some(manager)) = (normalized_session_id, &self.connection_manager) {
+            let default_mode = crate::services::sql_guard::resolve_source_transaction_mode(source);
+            let mut session = manager
+                .take_or_init_console_session(sid, &source.id, default_mode)
+                .await;
+            let keep_open_tx =
+                session.in_transaction || !matches!(session.mode, TransactionMode::Auto);
+            if keep_open_tx {
+                // 行内注释：先确保事务开启，任何错误都必须归还会话避免丢失 Manual/Smart 模式。
+                if let Err(err) = ensure_session_transaction_started(&pool, &mut session).await {
+                    manager.put_console_session(sid.to_string(), session).await;
+                    return Err(err);
+                }
+                let res = if let Some(conn) = session.conn.as_mut() {
+                    run_compiled_statements_on_conn(&mut **conn, statements).await
+                } else {
+                    Err(AppError::Db("会话物理连接未就绪".to_string()))
+                };
+                if res.is_ok() {
+                    for stmt in statements {
+                        push_uncommitted_sql_summary(
+                            &mut session.uncommitted_sqls,
+                            &stmt.preview_sql,
+                        );
+                    }
+                }
+                manager.put_console_session(sid.to_string(), session).await;
+                return res;
+            }
+            manager.put_console_session(sid.to_string(), session).await;
+        }
+
         let mut transaction = pool
             .begin()
             .await
             .map_err(|error| AppError::Db(format!("开启 MySQL 事务失败: {error}")))?;
-        let mut create_count = 0usize;
-        let mut update_count = 0usize;
-        let mut delete_count = 0usize;
-        let mut execution_items: Vec<MutationExecutionItem> = Vec::with_capacity(statements.len());
-
-        for stmt in statements {
-            let mut builder = QueryBuilder::<MySql>::new("");
-            for fragment in &stmt.fragments {
-                match fragment {
-                    CompiledSqlFragment::Literal(text) => {
-                        builder.push(text);
-                    }
-                    CompiledSqlFragment::Bind(value) => {
-                        push_bind_json_value(&mut builder, value);
-                    }
-                }
-            }
-            let done = builder
-                .build()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| {
-                    AppError::Biz(format!(
-                        "MySQL {} 失败：operation_index={}，原因：{error}",
-                        stmt.op, stmt.operation_index
-                    ))
-                })?;
-            let rows_affected = if stmt.op == "update" || stmt.op == "delete" {
-                ensure_rows_affected_or_fail(&stmt.op, &stmt.row_locator, done.rows_affected())?
-            } else {
-                done.rows_affected()
-            };
-            match stmt.op.as_str() {
-                "create" => create_count += 1,
-                "update" => update_count += 1,
-                "delete" => delete_count += 1,
-                _ => {}
-            }
-            execution_items.push(MutationExecutionItem {
-                op: stmt.op.clone(),
-                operation_index: stmt.operation_index,
-                row_locator: stmt.row_locator.clone(),
-                rows_affected,
-                success: true,
-                preview_sql: stmt.preview_sql.clone(),
-                error: String::new(),
-            });
-        }
-
+        let result = run_compiled_statements_on_conn(&mut *transaction, statements).await?;
         transaction
             .commit()
             .await
             .map_err(|error| AppError::Db(format!("提交 MySQL 事务失败: {error}")))?;
-
-        Ok(MutationExecutionResult {
-            create_count,
-            update_count,
-            delete_count,
-            items: execution_items,
-        })
+        Ok(result)
     }
 
     /// 批量保存记录（新增+更新+删除），全部成功后提交事务。
@@ -3028,6 +3009,65 @@ fn empty_affected_result(rows_affected: u64) -> QueryResult {
         executed_sql: None,
         rows_affected: Some(i64::try_from(rows_affected).unwrap_or(0)),
     }
+}
+
+/// 在指定 MySQL 连接上执行已编译的参数化变更语句集合（单事务与会话事务共用）。
+async fn run_compiled_statements_on_conn(
+    conn: &mut sqlx::mysql::MySqlConnection,
+    statements: &[crate::services::mutation_plan_service::CompiledMutationStatement],
+) -> Result<MutationExecutionResult, AppError> {
+    use crate::services::mutation_plan_service::CompiledSqlFragment;
+    let mut create_count = 0usize;
+    let mut update_count = 0usize;
+    let mut delete_count = 0usize;
+    let mut execution_items: Vec<MutationExecutionItem> = Vec::with_capacity(statements.len());
+
+    for stmt in statements {
+        let mut builder = QueryBuilder::<MySql>::new("");
+        for fragment in &stmt.fragments {
+            match fragment {
+                CompiledSqlFragment::Literal(text) => {
+                    builder.push(text);
+                }
+                CompiledSqlFragment::Bind(value) => {
+                    push_bind_json_value(&mut builder, value);
+                }
+            }
+        }
+        let done = builder.build().execute(&mut *conn).await.map_err(|error| {
+            AppError::Biz(format!(
+                "MySQL {} 失败：operation_index={}，原因：{error}",
+                stmt.op, stmt.operation_index
+            ))
+        })?;
+        let rows_affected = if stmt.op == "update" || stmt.op == "delete" {
+            ensure_rows_affected_or_fail(&stmt.op, &stmt.row_locator, done.rows_affected())?
+        } else {
+            done.rows_affected()
+        };
+        match stmt.op.as_str() {
+            "create" => create_count += 1,
+            "update" => update_count += 1,
+            "delete" => delete_count += 1,
+            _ => {}
+        }
+        execution_items.push(MutationExecutionItem {
+            op: stmt.op.clone(),
+            operation_index: stmt.operation_index,
+            row_locator: stmt.row_locator.clone(),
+            rows_affected,
+            success: true,
+            preview_sql: stmt.preview_sql.clone(),
+            error: String::new(),
+        });
+    }
+
+    Ok(MutationExecutionResult {
+        create_count,
+        update_count,
+        delete_count,
+        items: execution_items,
+    })
 }
 
 /// 记录未提交语句摘要（截断超长文本并限制最大保留 100 条）。

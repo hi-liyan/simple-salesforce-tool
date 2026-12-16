@@ -52,6 +52,8 @@ export type DataGridProps = {
   pendingDeleteRecordIds: string[];
   onToggleAll: (checked: boolean, recordIds: string[]) => void;
   onEditCell: (rowIndex: number, columnName: string, value: unknown) => void;
+  // 右键菜单标记或取消标记删除单行（可选）。
+  onDeleteRow?: (recordId: string, rowIndex: number) => void;
   onShowMessage: (message: string) => void;
   // 是否展示表头 info icon 与字段元数据悬浮层。
   showHeaderMetadata?: boolean;
@@ -88,6 +90,7 @@ export function DataGrid({
   pendingDeleteRecordIds,
   onToggleAll,
   onEditCell,
+  onDeleteRow,
   onShowMessage,
   showHeaderMetadata = true,
   // 默认关闭双击只读格弹出错误提示，避免用户双击查看/复制主键等只读列时误报红框。
@@ -299,7 +302,7 @@ export function DataGrid({
           );
         });
     },
-    [primaryKeyField, sourceId, objectName]
+    [primaryKeyField, sourceId, objectName, setLargeCellTarget]
   );
 
   const handleCellClicked = useMemo(
@@ -336,8 +339,8 @@ export function DataGrid({
     return false; // 行内注释：已手动分发批量编辑，阻止 Glide 再重复写入。
   }, [handleCellsEdited]);
 
-  const provideEditor = useMemo(
-    () =>
+  const provideEditor = useCallback<NonNullable<ReturnType<typeof createProvideEditor>>>(
+    (cell) =>
       createProvideEditor({
         activeEditorCell,
         activeEditorCellRef,
@@ -346,7 +349,7 @@ export function DataGrid({
         gridAdapter,
         effectiveTimezone,
         onShowMessage
-      }),
+      })(cell),
     [
       activeEditorCell,
       columns,
@@ -428,6 +431,15 @@ export function DataGrid({
         }}
         onSetNullish={setCellNullishFromMenu}
         onSetDefaultValue={setCellDefaultValueFromMenu}
+        onDeleteRow={
+          rowContextMenu && onDeleteRow
+            ? () => onDeleteRow(rowContextMenu.recordId, rowContextMenu.rowIndex)
+            : undefined
+        }
+        canDeleteRow={Boolean(!readOnlyMode && onDeleteRow && rowContextMenu?.recordId)}
+        isPendingDeleteRow={Boolean(
+          rowContextMenu?.recordId && pendingDeleteRecordIds.includes(rowContextMenu.recordId)
+        )}
         onOpenRecordPage={() => {
           void openRecordPageFromMenu();
         }}

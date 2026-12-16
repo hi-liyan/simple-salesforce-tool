@@ -90,6 +90,8 @@ type UseQueryPanelActionsInput = {
   createRecordQuickly: () => void;
   // 标记删除勾选记录。
   deleteCheckedRecords: () => Promise<void>;
+  // 右键菜单标记或取消标记单行待删除。
+  toggleDeleteRecord: (recordId: string) => void;
   // 提交未提交修改：MySQL 可复用预览弹窗中的 SQL 明细写入操作日志。
   applyPendingChanges: (options?: { mysqlPreviewItems?: MutationPreviewItem[] }) => Promise<void>;
   // 撤销未提交修改。
@@ -155,6 +157,7 @@ export function useQueryPanelActions({
   closeAllTabs,
   createRecordQuickly,
   deleteCheckedRecords,
+  toggleDeleteRecord,
   applyPendingChanges,
   discardPendingChanges,
   toggleDrawerForActiveTab,
@@ -267,6 +270,7 @@ export function useQueryPanelActions({
       onCloseAllTabs: closeAllTabs,
       onCreateRecord: createRecordQuickly,
       onDeleteCheckedRecords: () => void deleteCheckedRecords(),
+      onDeleteRecord: (recordId) => toggleDeleteRecord(recordId),
       onApplyPendingChanges: (options) => void applyPendingChanges(options),
       onDiscardPendingChanges: discardPendingChanges,
       onToggleDrawer: (drawerView) => void toggleDrawerForActiveTab(drawerView),
@@ -503,6 +507,7 @@ export function useQueryPanelActions({
       closeAllTabs,
       createRecordQuickly,
       deleteCheckedRecords,
+      toggleDeleteRecord,
       applyPendingChanges,
       discardPendingChanges,
       toggleDrawerForActiveTab,

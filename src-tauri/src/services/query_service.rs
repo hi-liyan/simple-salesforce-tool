@@ -337,6 +337,7 @@ impl<'a> QueryService<'a> {
         plan_id: &str,
         plan_hash: &str,
         confirmed: bool,
+        session_id: Option<&str>,
     ) -> Result<MutationExecutionResult, AppError> {
         // 行内注释：先 peek 校验再做授权检查，避免 prod 未确认时误消费掉待重试计划。
         let preview_plan = cache.peek_verified_plan(plan_id, plan_hash)?;
@@ -382,7 +383,7 @@ impl<'a> QueryService<'a> {
         // 行内注释：优先直接执行预编译参数化 IR，保证预览/执行/审计完全同源（三码合一）。
         let exec_res = if let Some(stmts) = plan.compiled_statements.as_deref() {
             driver
-                .execute_compiled_statements(&source, &permit, stmts)
+                .execute_compiled_statements(&source, &permit, stmts, session_id)
                 .await
         } else {
             driver

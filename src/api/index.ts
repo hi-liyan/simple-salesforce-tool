@@ -237,8 +237,8 @@ export const api = {
       payload
     }),
   // 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览计划（prod 环境必须传入 confirmed=true）。
-  commitMutationPlan: (planId: string, planHash: string, confirmed?: boolean) =>
-    invokeApi<MutationExecutionResult>("commit_mutation_plan", { planId, planHash, confirmed }),
+  commitMutationPlan: (planId: string, planHash: string, confirmed?: boolean, sessionId?: string) =>
+    invokeApi<MutationExecutionResult>("commit_mutation_plan", { planId, planHash, confirmed, sessionId }),
   // 受安全网关保护的查询执行入口（支持 queryId 取消慢查询与 sessionId 会话事务绑定，rawSql 保留原始模板用于审计）。
   executeGuardedQuery: (
     sourceId: string,

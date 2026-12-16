@@ -142,6 +142,8 @@ export type QueryPanelActions = {
   onCreateRecord: () => void;
   // 标记删除勾选记录。
   onDeleteCheckedRecords: () => void;
+  // 右键菜单标记或取消标记删除单条记录。
+  onDeleteRecord: (recordId: string) => void;
   // 执行更新：携带两阶段计划凭据（planId/planHash）或预览 SQL，确保所见即所执。
   onApplyPendingChanges: (options?: {
     mysqlPreviewItems?: MutationPreviewItem[];

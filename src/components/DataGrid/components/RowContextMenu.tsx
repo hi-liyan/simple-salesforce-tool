@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Braces, Copy, Eraser, ExternalLink, FileSpreadsheet, FileText, RotateCcw, TerminalSquare } from "lucide-react";
+import { Braces, Copy, Eraser, ExternalLink, FileSpreadsheet, FileText, RotateCcw, TerminalSquare, Trash2, Undo2 } from "lucide-react";
 import { closeContextMenu, openContextMenu, type ContextMenuNode } from "../../context-menu";
 import type { ExportFormat } from "../../../types";
 import { RowContextMenuState } from "../types";
@@ -15,6 +15,12 @@ type RowContextMenuProps = {
   onSetNullish: () => void;
   // 设置单元格恢复默认值。
   onSetDefaultValue: () => void;
+  // 标记或取消标记当前行待删除。
+  onDeleteRow?: () => void;
+  // 是否允许显示并执行删除行。
+  canDeleteRow: boolean;
+  // 当前行是否已处于待删除状态。
+  isPendingDelete?: boolean;
   // 打开 Salesforce 记录页。
   onOpenRecordPage: () => void;
   // 当前上下文是否允许打开 Salesforce 记录页。
@@ -30,6 +36,9 @@ export function RowContextMenu({
   onCopyRowsAsFormat,
   onSetNullish,
   onSetDefaultValue,
+  onDeleteRow,
+  canDeleteRow,
+  isPendingDelete = false,
   onOpenRecordPage,
   canOpenRecordPage,
   showOpenRecordPage
@@ -40,15 +49,19 @@ export function RowContextMenu({
     onCopyRowsAsFormat,
     onSetNullish,
     onSetDefaultValue,
+    onDeleteRow,
     onOpenRecordPage
   });
-  callbacksRef.current = {
-    onCopyCell,
-    onCopyRowsAsFormat,
-    onSetNullish,
-    onSetDefaultValue,
-    onOpenRecordPage
-  };
+  useEffect(() => {
+    callbacksRef.current = {
+      onCopyCell,
+      onCopyRowsAsFormat,
+      onSetNullish,
+      onSetDefaultValue,
+      onDeleteRow,
+      onOpenRecordPage
+    };
+  });
 
   useEffect(() => {
     const entries: ContextMenuNode[] = [
@@ -116,6 +129,14 @@ export function RowContextMenu({
             icon: <RotateCcw size={13} />,
             hidden: !menuState.canSetDefaultValue,
             onSelect: () => callbacksRef.current.onSetDefaultValue()
+          },
+          {
+            id: "toggle-delete-row",
+            label: isPendingDelete ? "取消删除行" : "删除行",
+            icon: isPendingDelete ? <Undo2 size={13} /> : <Trash2 size={13} />,
+            tone: isPendingDelete ? "warning" : "danger",
+            hidden: !canDeleteRow,
+            onSelect: () => callbacksRef.current.onDeleteRow?.()
           }
         ]
       },
@@ -152,6 +173,8 @@ export function RowContextMenu({
     menuState.nullishActionLabel,
     menuState.canSetDefaultValue,
     menuState.defaultValueActionLabel,
+    canDeleteRow,
+    isPendingDelete,
     showOpenRecordPage,
     canOpenRecordPage
   ]);

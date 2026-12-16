@@ -368,12 +368,13 @@ pub trait DataSourceDriver: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// 在单事务中直接执行已缓存的不可变参数化 IR（必须携带 `ExecutionPermit`）。
+    /// 在单事务或指定会话事务中直接执行已缓存的不可变参数化 IR（必须携带 `ExecutionPermit`）。
     fn execute_compiled_statements<'a>(
         &'a self,
         _source: &'a SalesforceSource,
         _permit: &'a crate::services::sql_guard::ExecutionPermit,
         _statements: &'a [crate::services::mutation_plan_service::CompiledMutationStatement],
+        _session_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<MutationExecutionResult, AppError>> {
         let kind = self.kind();
         Box::pin(async move {

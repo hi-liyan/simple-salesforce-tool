@@ -142,13 +142,14 @@ pub async fn prepare_mutation_plan(
         .map_err(AppError::to_string_error)
 }
 
-/// 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览的变更计划（prod 环境必须传 confirmed=true）。
+/// 两阶段提交 Phase 2：按 planId + planHash 原样执行已预览的变更计划（prod 环境必须传 confirmed=true，可选绑定交互式事务会话）。
 #[tauri::command]
 pub async fn commit_mutation_plan(
     state: State<'_, AppState>,
     plan_id: String,
     plan_hash: String,
     confirmed: Option<bool>,
+    session_id: Option<String>,
 ) -> Result<MutationExecutionResult, String> {
     QueryService::new(&state.storage, &state.driver_registry)
         .commit_mutation_plan(
@@ -156,6 +157,7 @@ pub async fn commit_mutation_plan(
             &plan_id,
             &plan_hash,
             confirmed.unwrap_or(false),
+            session_id.as_deref(),
         )
         .await
         .map_err(AppError::to_string_error)

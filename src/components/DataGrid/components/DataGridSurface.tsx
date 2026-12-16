@@ -92,6 +92,12 @@ type DataGridSurfaceProps = {
   onSetNullish: () => void;
   // 右键菜单动作：恢复默认值。
   onSetDefaultValue: () => void;
+  // 右键菜单动作：标记或取消标记删除当前行。
+  onDeleteRow?: () => void;
+  // 是否允许在右键菜单中删除当前行。
+  canDeleteRow?: boolean;
+  // 当前右键命中的行是否已处于待删除状态。
+  isPendingDeleteRow?: boolean;
   // 右键菜单动作：打开记录页。
   onOpenRecordPage: () => void;
   // 单元格读取函数。
@@ -186,6 +192,9 @@ export function DataGridSurface({
   onCopyRowsAsFormat,
   onSetNullish,
   onSetDefaultValue,
+  onDeleteRow,
+  canDeleteRow = false,
+  isPendingDeleteRow = false,
   onOpenRecordPage,
   getCellContent,
   onCellEdited,
@@ -243,10 +252,12 @@ export function DataGridSurface({
   }, [gridBodyRef, totalColumnsWidth]);
 
   React.useEffect(() => {
-    if (selectedRecordIds.length === 0) {
+    if (selectedRecordIds.length !== 0) return;
+    selectedPasteLocationsRef.current = []; // 行内注释：整行选区清空后，同步丢弃粘贴目标快照。
+    const timer = window.setTimeout(() => {
       setGridSelection(undefined); // 外层清空选中记录后，同步清空表格整行高亮。
-      selectedPasteLocationsRef.current = []; // 行内注释：整行选区清空后，同步丢弃粘贴目标快照。
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [selectedRecordIds]);
 
   // 统一处理选区变更：命中 # 序号列时，将默认单元格选区改写为整行选区。
@@ -565,6 +576,9 @@ export function DataGridSurface({
             onCopyRowsAsFormat={onCopyRowsAsFormat}
             onSetNullish={onSetNullish}
             onSetDefaultValue={onSetDefaultValue}
+            onDeleteRow={onDeleteRow}
+            canDeleteRow={canDeleteRow}
+            isPendingDelete={isPendingDeleteRow}
             onOpenRecordPage={onOpenRecordPage}
             canOpenRecordPage={canOpenRecordPage}
             showOpenRecordPage={showOpenRecordPage}
