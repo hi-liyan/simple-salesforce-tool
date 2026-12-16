@@ -15,16 +15,16 @@ import {
   Clipboard,
   FolderPlus,
   GripVertical,
-  PencilLine,
   Plus,
   RefreshCw,
   Search,
-  Trash2,
   X
 } from "lucide-react";
 import { api } from "../../api";
+import { useContextMenu } from "../../components/context-menu";
 import type { TerminalCommandGroup, TerminalCommandItem } from "../../types";
 import { CommandEditorModal, type CommandEditorTarget } from "./CommandEditorModal";
+import { buildCommandContextMenuItems, buildGroupContextMenuItems } from "./savedCommandMenu";
 
 type SavedCommandsPanelProps = {
   // 将命令填入当前终端（不自动执行回车）。
@@ -44,20 +44,17 @@ type SortableItemRowProps = {
   searchMode: boolean;
   // 粘贴到当前终端回调（不自动执行）。
   onFill: (commandText: string) => void;
-  // 编辑回调。
-  onEdit: (groupId: string, item: TerminalCommandItem) => void;
-  // 删除回调。
-  onDelete: (groupId: string, item: TerminalCommandItem) => void;
+  // 右键菜单回调（由父组件统一唤起全局右键菜单）。
+  onContextMenu: (event: React.MouseEvent<HTMLDivElement>, groupId: string, item: TerminalCommandItem) => void;
 };
 
-// 单个可排序命令条目：单行不换行展示，悬停弹出完整命令 Tip，仅提供粘贴到当前终端按钮。
+// 单个可排序命令条目：单行不换行展示，悬停弹出完整命令 Tip，仅保留粘贴到当前终端按钮，编辑/删除通过右键菜单触发。
 function SortableCommandRow({
   groupId,
   item,
   searchMode,
   onFill,
-  onEdit,
-  onDelete
+  onContextMenu
 }: SortableItemRowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -81,12 +78,19 @@ function SortableCommandRow({
     });
   };
 
+  // 右键触发统一菜单前先隐藏悬停 Tip，避免同层级浮层重叠。
+  const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    setTipPos(null); // 行内注释：避免 Tip 与全局右键菜单 z-index 重叠遮挡。
+    onContextMenu(event, groupId, item);
+  };
+
   return (
     <div
       ref={setNodeRef}
       style={style}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={() => setTipPos(null)}
+      onContextMenu={handleContextMenu}
       className={`group/item relative flex items-center gap-1.5 border-t border-base-300/45 px-2 py-1.5 whitespace-nowrap transition-colors hover:bg-base-200/55 ${
         isDragging ? "bg-primary/5 opacity-75" : ""
       }`}
@@ -111,24 +115,8 @@ function SortableCommandRow({
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral/60">{item.command}</span>
       </div>
 
-      {/* 操作区：默认仅显示一个“粘贴到当前终端”按钮，悬停时额外显示编辑与删除。 */}
+      {/* 操作区：仅显示“粘贴到当前终端”按钮，编辑/删除/复制等操作收口至右键菜单。 */}
       <div className="flex shrink-0 items-center gap-0.5">
-        <button
-          type="button"
-          title="编辑"
-          onClick={() => onEdit(groupId, item)}
-          className="hidden h-5 w-5 items-center justify-center rounded text-neutral/65 hover:bg-base-200 group-hover/item:flex"
-        >
-          <PencilLine size={11} />
-        </button>
-        <button
-          type="button"
-          title="删除"
-          onClick={() => onDelete(groupId, item)}
-          className="hidden h-5 w-5 items-center justify-center rounded text-error/80 hover:bg-error/10 group-hover/item:flex"
-        >
-          <Trash2 size={11} />
-        </button>
         <button
           type="button"
           title="粘贴到当前终端（不自动执行）"
@@ -158,12 +146,16 @@ function SortableCommandRow({
 
 // 统一常用命令管理面板：服务于底部终端抽屉侧栏与命令库插件。
 export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCommandsPanelProps) {
+  // 项目统一全局右键菜单调用入口。
+  const { openMenu } = useContextMenu();
   // 命令分组列表。
   const [groups, setGroups] = useState<TerminalCommandGroup[]>([]);
   // 加载状态。
   const [loading, setLoading] = useState(false);
   // 错误提示。
   const [errorMsg, setErrorMsg] = useState("");
+  // 轻量操作反馈提示（如已复制到剪贴板）。
+  const [noticeMsg, setNoticeMsg] = useState("");
   // 搜索关键字。
   const [keyword, setKeyword] = useState("");
   // 分组展开状态映射。
@@ -201,22 +193,46 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
   }, []);
 
   useEffect(() => {
-    void loadGroups();
-  }, [loadGroups]);
+    let active = true;
+    const init = async () => {
+      try {
+        const list = await api.listTerminalCommandGroups();
+        if (!active) return;
+        setGroups(list);
+        setExpandedByGroupId((prev) => {
+          const next: Record<string, boolean> = {};
+          list.forEach((group, idx) => {
+            next[group.id] = prev[group.id] ?? idx === 0;
+          });
+          return next;
+        });
+      } catch (err) {
+        if (!active) return;
+        setErrorMsg(`加载命令库失败：${String(err)}`);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 响应外部“快速保存为常用命令”请求。
   useEffect(() => {
     if (!quickSaveRequest) return;
-    if (groups.length === 0) {
-      // 若尚无分组，先引导创建分组。
-      setEditorTarget({ mode: "group" });
-      return;
-    }
-    setEditorTarget({
-      mode: "create",
-      group: groups[0],
-      seedCommandText: quickSaveRequest.text
-    });
+    const timer = window.setTimeout(() => {
+      if (groups.length === 0) {
+        // 若尚无分组，先引导创建分组。
+        setEditorTarget({ mode: "group" });
+        return;
+      }
+      setEditorTarget({
+        mode: "create",
+        group: groups[0],
+        seedCommandText: quickSaveRequest.text
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [quickSaveRequest, groups]);
 
   // 按关键字过滤分组与命令。
@@ -273,6 +289,50 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
     }
   }
 
+  // 复制命令文本到系统剪贴板，并在顶部短暂提示反馈。
+  const handleCopyCommand = useCallback(async (commandText: string) => {
+    try {
+      await navigator.clipboard.writeText(commandText); // 行内注释：使用 WebView/浏览器标准剪贴板 API 写入文本。
+      setErrorMsg("");
+      setNoticeMsg("已复制到剪贴板");
+      window.setTimeout(() => {
+        setNoticeMsg((prev) => (prev === "已复制到剪贴板" ? "" : prev));
+      }, 1500);
+    } catch (err) {
+      setErrorMsg(`复制失败：${String(err)}`);
+    }
+  }, []);
+
+  // 打开常用命令条目的统一右键菜单。
+  const handleCommandContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>, groupId: string, item: TerminalCommandItem) => {
+      const items = buildCommandContextMenuItems(groupId, item, {
+        onFill: () => onFillCommand(item.command),
+        onCopy: () => void handleCopyCommand(item.command),
+        onEdit: () => {
+          const targetGroup = groups.find((g) => g.id === groupId) || null; // 行内注释：定位所属分组以回填编辑器。
+          setEditorTarget({ mode: "edit", group: targetGroup, command: item });
+        },
+        onDelete: () => setPendingDelete({ kind: "command", groupId, command: item })
+      });
+      openMenu(event, items, { minWidth: 180, sourceId: "terminal-saved-command" });
+    },
+    [groups, handleCopyCommand, onFillCommand, openMenu]
+  );
+
+  // 打开命令分组头部的统一右键菜单。
+  const handleGroupContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>, group: TerminalCommandGroup) => {
+      const items = buildGroupContextMenuItems(group, {
+        onCreateCommand: () => setEditorTarget({ mode: "create", group }),
+        onRenameGroup: () => setEditorTarget({ mode: "groupEdit", group }),
+        onDeleteGroup: () => setPendingDelete({ kind: "group", group })
+      });
+      openMenu(event, items, { minWidth: 180, sourceId: "terminal-command-group" });
+    },
+    [openMenu]
+  );
+
   const searchMode = Boolean(keyword.trim());
 
   return (
@@ -328,6 +388,7 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
         </label>
 
         {errorMsg && <p className="mt-1.5 text-[11px] text-error">{errorMsg}</p>}
+        {!errorMsg && noticeMsg && <p className="mt-1.5 text-[11px] text-success">{noticeMsg}</p>}
       </div>
 
       {/* 命令分组与条目列表：采用扁平折叠分区，消除多层卡片嵌套以提升窄栏显示效率。 */}
@@ -342,8 +403,11 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
           const expanded = searchMode ? true : (expandedByGroupId[group.id] ?? false);
           return (
             <div key={group.id}>
-              {/* 分组折叠头部：扁平通栏样式，悬停显示编辑与删除按钮。 */}
-              <div className="group/header flex items-center gap-1 bg-base-200/40 px-2 py-1.5 transition-colors hover:bg-base-200/70">
+              {/* 分组折叠头部：扁平通栏样式，右键唤起统一菜单进行新建/重命名/删除。 */}
+              <div
+                onContextMenu={(event) => handleGroupContextMenu(event, group)}
+                className="group/header flex items-center gap-1 bg-base-200/40 px-2 py-1.5 transition-colors hover:bg-base-200/70"
+              >
                 <button
                   type="button"
                   onClick={() => setExpandedByGroupId((prev) => ({ ...prev, [group.id]: !expanded }))}
@@ -367,22 +431,6 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
                 >
                   <Plus size={12} />
                 </button>
-                <button
-                  type="button"
-                  title="重命名分组"
-                  onClick={() => setEditorTarget({ mode: "groupEdit", group })}
-                  className="hidden h-5 w-5 items-center justify-center rounded text-neutral/65 hover:bg-base-200 group-hover/header:flex"
-                >
-                  <PencilLine size={11} />
-                </button>
-                <button
-                  type="button"
-                  title="删除分组"
-                  onClick={() => setPendingDelete({ kind: "group", group })}
-                  className="hidden h-5 w-5 items-center justify-center rounded text-error/75 hover:bg-error/10 group-hover/header:flex"
-                >
-                  <Trash2 size={11} />
-                </button>
               </div>
 
               {expanded && (
@@ -404,11 +452,7 @@ export function SavedCommandsPanel({ onFillCommand, quickSaveRequest }: SavedCom
                               item={cmd}
                               searchMode={searchMode}
                               onFill={onFillCommand}
-                              onEdit={(gId, item) => {
-                                const targetGroup = groups.find((g) => g.id === gId) || null;
-                                setEditorTarget({ mode: "edit", group: targetGroup, command: item });
-                              }}
-                              onDelete={(gId, item) => setPendingDelete({ kind: "command", groupId: gId, command: item })}
+                              onContextMenu={handleCommandContextMenu}
                             />
                           ))}
                         </div>
