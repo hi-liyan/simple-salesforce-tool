@@ -2,6 +2,8 @@ import { create } from "zustand";
 
 // 自增实例序号：确保支持多开的插件每次打开拥有唯一 Tab 实例 ID。
 let pluginTabInstanceSeq = 0;
+// 自增启动参数序号：确保同毫秒内重复带参唤醒也能触发热更新。
+let pluginLaunchNonceSeq = 0;
 
 // 工作区插件 Tab 条目：与 data/console Tab 平级展示在统一工作区 Tab 栏。
 export type WorkspacePluginTab = {
@@ -43,7 +45,7 @@ export const usePluginTabsStore = create<PluginTabsState>((set) => ({
 
   openPluginTab: (pluginId, title, allowMultipleTabs = false, launchParams) =>
     set((state) => {
-      const nextNonce = launchParams ? Date.now() : undefined;
+      const nextNonce = launchParams ? ++pluginLaunchNonceSeq : undefined;
       if (!allowMultipleTabs) {
         const existing = state.pluginTabs.find((t) => t.pluginId === pluginId);
         if (existing) {

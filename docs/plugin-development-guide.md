@@ -136,7 +136,20 @@ pnpm pack:plugins
 | `cli:exec` | 仅通过专用的 `capabilities.invoke` 使用通用受控 CLI 能力（`cli:start`、`cli:poll`、`cli:list`、`cli:stop`），且目标 `binary` 必须在 `manifest.cliBinaries` 白名单内。不经过 Shell，默认由宿主弹窗二次确认真实参数，所有调用与输出均记入「插件权限审计」。 |
 | `ai:provider` | `mcp.registerToolHandler(toolName, handler)`，为已声明的工具绑定实际处理函数。不会给予其他权限。 |
 
-`onChange`、`events.on`、`registerToolHandler` 都返回清理函数；短生命周期界面应在销毁时调用。事件总线不是保密渠道：使用 `<plugin-id>:<event>` 命名，只传小体积、非敏感的 JSON 数据，不自行发射 `host:`、`terminal:` 保留前缀（如需支持已打开 Tab 接收 AI 新参数，仅可订阅宿主下发的 `host:launch-params` 事件）。常见主题值为 `{ mode, tokens }`，不论宿主主题如何切换都要保证可读性。
+`onChange`、`events.on`、`registerToolHandler` 以及 `lifecycle.*` 都返回清理函数；短生命周期界面应在销毁时调用。事件总线不是保密渠道：使用 `<plugin-id>:<event>` 命名，只传小体积、非敏感的 JSON 数据，不自行发射 `host:`、`terminal:` 保留前缀。常见主题值为 `{ mode, tokens }`，不论宿主主题如何切换都要保证可读性。
+
+### 生命周期钩子（按执行顺序）
+
+插件在沙箱内运行时，推荐通过 `ctx.lifecycle` 按以下顺序挂载生命周期钩子，不要再手动拼接 `host:launch-params` 等内部事件名：
+
+| 顺序 | API / 钩子 | 触发时机与用途 |
+| --- | --- | --- |
+| 1 | `await initPluginSdk()` | **初始化握手**：建立与宿主的 RPC 通道，返回 `pluginId`、`version`、`grantedPermissions`、`launchParams` 与 `initialTheme`。 |
+| 2 | `ctx.lifecycle.onLaunch((params) => ...)` | **启动与热传参**：若冷启动存在 `launchParams` 会立即触发一次；当插件 Tab 已打开又被 AI 或宿主再次带参唤醒时，也会自动再次触发同一回调。返回取消订阅函数。 |
+| 3 | `ctx.lifecycle.onActivate(() => ...)` | **切到前台**：插件 Tab 切换为当前激活标签或窗口恢复可见时触发（适合恢复轻量状态刷新）。 |
+| 4 | `ctx.lifecycle.onDeactivate(() => ...)` | **切入后台**：用户切换到其他 Tab 或窗口隐藏时触发（适合暂停非必要轮询）。 |
+| 5 | `ctx.lifecycle.onPermissionsChanged((perms) => ...)` | **权限变更**：用户在插件中心或升级重装修改授权后触发，便于插件动态启用/禁用受限按钮。 |
+| 6 | `ctx.lifecycle.onBeforeClose(() => ...)` | **销毁 / 关闭前清理**：关闭插件 Tab 或页面卸载前触发（最多触发一次），用于清理定时器、释放临时内存。 |
 
 ## 4. 沙箱与交互红线
 

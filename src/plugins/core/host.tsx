@@ -8,6 +8,8 @@ import { getPlugin } from "./registry.ts";
 type PluginHostProps = {
   // 目标插件 ID。
   pluginId: string;
+  // 当前插件 Tab 是否处于前台激活状态。
+  active?: boolean;
   // 关闭当前插件实例的回调。
   onCloseSelf: () => void;
   // 可选启动参数。
@@ -17,7 +19,7 @@ type PluginHostProps = {
 };
 
 // 插件渲染宿主：统一从 PluginRuntimeProvider 获取宿主桥接，在独立 iframe 沙箱中运行外部插件。
-export function PluginHost({ pluginId, onCloseSelf, launchParams, launchNonce }: PluginHostProps) {
+export function PluginHost({ pluginId, active = true, onCloseSelf, launchParams, launchNonce }: PluginHostProps) {
   const manifest = getPlugin(pluginId);
   const { createHostBridge, registerSandboxHandle } = usePluginRuntime();
   const handleRef = useRef<PluginSandboxHandle | null>(null);
@@ -32,6 +34,21 @@ export function PluginHost({ pluginId, onCloseSelf, launchParams, launchNonce }:
       params: launchParams || {}
     });
   }, [launchNonce, launchParams, pluginId]);
+
+  // 当插件 Tab 在前台显示/后台隐藏之间切换时，广播可见性生命周期事件。
+  useEffect(() => {
+    emitPluginEvent("host:tab-visibility", {
+      pluginId,
+      active
+    });
+  }, [active, pluginId]);
+
+  // 当插件宿主卸载（关闭 Tab 或禁用）时，广播关闭前清理事件。
+  useEffect(() => {
+    return () => {
+      emitPluginEvent("host:before-close", { pluginId });
+    };
+  }, [pluginId]);
 
   const hostBridge = useMemo(() => createHostBridge(onCloseSelf), [createHostBridge, onCloseSelf]);
 

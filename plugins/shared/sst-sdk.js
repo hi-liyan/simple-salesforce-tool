@@ -97,12 +97,87 @@ export async function initPluginSdk(timeoutMs = 10000) {
   };
 
   const initInfo = await callRpc("init");
+  const initialLaunchParams = initInfo.launchParams || {};
+
+  // 统一生命周期钩子：封装冷启动、热传参、Tab 前后台切换、权限变更与关闭前清理。
+  const lifecycle = {
+    onLaunch: (handler) => {
+      if (initialLaunchParams && Object.keys(initialLaunchParams).length > 0) {
+        try {
+          handler(initialLaunchParams);
+        } catch {
+          // 忽略单个监听器异常
+        }
+      }
+      return subscribeHostEvent("host:launch-params", (payload) => {
+        if (payload && payload.pluginId === initInfo.pluginId) {
+          handler(payload.params || {});
+        }
+      });
+    },
+    onActivate: (handler) => {
+      const unsubHost = subscribeHostEvent("host:tab-visibility", (payload) => {
+        if (payload && payload.pluginId === initInfo.pluginId && payload.active === true) {
+          handler();
+        }
+      });
+      const onVis = () => {
+        if (!document.hidden) handler();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        unsubHost();
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    },
+    onDeactivate: (handler) => {
+      const unsubHost = subscribeHostEvent("host:tab-visibility", (payload) => {
+        if (payload && payload.pluginId === initInfo.pluginId && payload.active === false) {
+          handler();
+        }
+      });
+      const onVis = () => {
+        if (document.hidden) handler();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        unsubHost();
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    },
+    onPermissionsChanged: (handler) =>
+      subscribeHostEvent("host:permissions-changed", (payload) => {
+        if (payload && payload.pluginId === initInfo.pluginId && Array.isArray(payload.grantedPermissions)) {
+          handler(payload.grantedPermissions);
+        }
+      }),
+    onBeforeClose: (handler) => {
+      let fired = false;
+      const invokeOnce = () => {
+        if (fired) return;
+        fired = true;
+        handler();
+      };
+      const unsubHost = subscribeHostEvent("host:before-close", (payload) => {
+        if (payload && payload.pluginId === initInfo.pluginId) {
+          invokeOnce();
+        }
+      });
+      window.addEventListener("pagehide", invokeOnce, { once: true });
+      return () => {
+        unsubHost();
+        window.removeEventListener("pagehide", invokeOnce);
+      };
+    }
+  };
+
   return {
     pluginId: initInfo.pluginId,
     version: initInfo.version,
     grantedPermissions: initInfo.grantedPermissions || [],
-    launchParams: initInfo.launchParams || {},
+    launchParams: initialLaunchParams,
     initialTheme: initInfo.theme || { mode: "light", tokens: {} },
+    lifecycle,
     storage: {
       get: (key) => callRpc("storage.get", { key }),
       set: (key, value) => callRpc("storage.set", { key, value }),

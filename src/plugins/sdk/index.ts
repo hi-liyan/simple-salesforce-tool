@@ -21,6 +21,13 @@ export interface PluginSdkContext {
   readonly grantedPermissions: readonly string[];
   readonly launchParams: Record<string, unknown>;
   readonly initialTheme: PluginTheme;
+  readonly lifecycle: {
+    onLaunch: (handler: (params: Record<string, unknown>) => void) => () => void;
+    onActivate: (handler: () => void) => () => void;
+    onDeactivate: (handler: () => void) => () => void;
+    onPermissionsChanged: (handler: (grantedPermissions: string[]) => void) => () => void;
+    onBeforeClose: (handler: () => void) => () => void;
+  };
 
   storage: {
     get: <T = unknown>(key: string) => Promise<T | null>;
@@ -234,12 +241,106 @@ export async function initPluginSdk(timeoutMs = 10_000): Promise<PluginSdkContex
     launchParams: Record<string, unknown>;
   }>("init");
 
+  const initialLaunchParams = initInfo.launchParams || {};
+
+  // 统一生命周期钩子：封装冷启动、热传参、Tab 前后台切换、权限变更与关闭前清理。
+  const lifecycle: PluginSdkContext["lifecycle"] = {
+    onLaunch: (handler) => {
+      if (initialLaunchParams && Object.keys(initialLaunchParams).length > 0) {
+        try {
+          handler(initialLaunchParams);
+        } catch {
+          // 忽略单个监听器异常
+        }
+      }
+      return subscribeHostEvent<{ pluginId?: string; params?: Record<string, unknown> }>(
+        "host:launch-params",
+        (payload) => {
+          if (payload && payload.pluginId === initInfo.pluginId) {
+            handler(payload.params || {});
+          }
+        }
+      );
+    },
+    onActivate: (handler) => {
+      const unsubHost = subscribeHostEvent<{ pluginId?: string; active?: boolean }>(
+        "host:tab-visibility",
+        (payload) => {
+          if (payload && payload.pluginId === initInfo.pluginId && payload.active === true) {
+            handler();
+          }
+        }
+      );
+      const onVis = () => {
+        if (!document.hidden) handler();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        unsubHost();
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    },
+    onDeactivate: (handler) => {
+      const unsubHost = subscribeHostEvent<{ pluginId?: string; active?: boolean }>(
+        "host:tab-visibility",
+        (payload) => {
+          if (payload && payload.pluginId === initInfo.pluginId && payload.active === false) {
+            handler();
+          }
+        }
+      );
+      const onVis = () => {
+        if (document.hidden) handler();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        unsubHost();
+        document.removeEventListener("visibilitychange", onVis);
+      };
+    },
+    onPermissionsChanged: (handler) =>
+      subscribeHostEvent<{ pluginId?: string; grantedPermissions?: string[] }>(
+        "host:permissions-changed",
+        (payload) => {
+          if (
+            payload &&
+            payload.pluginId === initInfo.pluginId &&
+            Array.isArray(payload.grantedPermissions)
+          ) {
+            handler(payload.grantedPermissions);
+          }
+        }
+      ),
+    onBeforeClose: (handler) => {
+      let fired = false;
+      const invokeOnce = () => {
+        if (fired) return;
+        fired = true;
+        handler();
+      };
+      const unsubHost = subscribeHostEvent<{ pluginId?: string }>(
+        "host:before-close",
+        (payload) => {
+          if (payload && payload.pluginId === initInfo.pluginId) {
+            invokeOnce();
+          }
+        }
+      );
+      window.addEventListener("pagehide", invokeOnce, { once: true });
+      return () => {
+        unsubHost();
+        window.removeEventListener("pagehide", invokeOnce);
+      };
+    }
+  };
+
   return {
     pluginId: initInfo.pluginId,
     version: initInfo.version,
     grantedPermissions: initInfo.grantedPermissions,
-    launchParams: initInfo.launchParams || {},
+    launchParams: initialLaunchParams,
     initialTheme: initInfo.theme,
+    lifecycle,
     storage: {
       get: (key) => callRpc("storage.get", { key }),
       set: async (key, value) => {

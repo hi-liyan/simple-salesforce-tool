@@ -1,3 +1,4 @@
+import { emitPluginEvent } from "./events.ts";
 import type {
   ExternalPluginManifest,
   InstalledPluginRecord,
@@ -56,9 +57,20 @@ export function registerExternalPluginRecord(record: InstalledPluginRecord): Reg
 
 // 批量同步后端已安装插件列表至前端注册表。
 export function syncInstalledPluginsToRegistry(records: InstalledPluginRecord[]): void {
+  const prevPermissions = new Map<string, string>();
+  for (const [id, item] of pluginRegistry.entries()) {
+    prevPermissions.set(id, JSON.stringify(item.grantedPermissions));
+  }
   pluginRegistry.clear();
   records.forEach((record) => {
-    registerExternalPluginRecord(record);
+    const next = registerExternalPluginRecord(record);
+    const oldSerialized = prevPermissions.get(next.id);
+    if (oldSerialized !== undefined && oldSerialized !== JSON.stringify(next.grantedPermissions)) {
+      emitPluginEvent("host:permissions-changed", {
+        pluginId: next.id,
+        grantedPermissions: next.grantedPermissions
+      });
+    }
   });
 }
 
