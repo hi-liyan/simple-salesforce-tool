@@ -263,7 +263,7 @@ impl<'a> PluginPackageService<'a> {
     }
 
     /// 安装或升级 `.sstplugin` 插件包到 `{plugins_root}/{plugin_id}/` 并写入 SQLite。
-    /// 若传入 `approved_permissions`，则仅授予用户在声明范围内实际批准的权限。
+    /// 若传入 `approved_permissions`，则仅授予用户在声明范围内实际批准的权限；升级时保留原有启用状态。
     pub fn install_package_bytes(
         &self,
         bytes: &[u8],
@@ -271,13 +271,18 @@ impl<'a> PluginPackageService<'a> {
     ) -> Result<InstalledPluginRecord, AppError> {
         let inspection = self.inspect_package_bytes(bytes)?;
         let manifest = &inspection.manifest;
-        let target_dir = self.plugins_root.join(&manifest.id);
-        let staging_dir =
-            self.plugins_root
-                .join(format!(".staging-{}-{}", manifest.id, uuid::Uuid::new_v4()));
 
         fs::create_dir_all(&self.plugins_root)
             .map_err(|e| AppError::Biz(format!("创建插件根目录失败: {e}")))?;
+
+        let target_dir = resolve_plugin_install_dir(&self.plugins_root, &manifest.id)?;
+        let staging_dir =
+            self.plugins_root
+                .join(format!(".staging-{}-{}", manifest.id, uuid::Uuid::new_v4()));
+        let backup_dir =
+            self.plugins_root
+                .join(format!(".backup-{}-{}", manifest.id, uuid::Uuid::new_v4()));
+
         fs::create_dir_all(&staging_dir)
             .map_err(|e| AppError::Biz(format!("创建插件暂存目录失败: {e}")))?;
 
@@ -287,12 +292,32 @@ impl<'a> PluginPackageService<'a> {
             return Err(err);
         }
 
-        if target_dir.exists() {
-            fs::remove_dir_all(&target_dir)
-                .map_err(|e| AppError::Biz(format!("清理旧版插件目录失败: {e}")))?;
+        // 行内注释：原子备份旧目录后再替换，若替换失败则回滚旧版，防止升级失败丢失插件。
+        let had_existing_dir = target_dir.exists();
+        if had_existing_dir {
+            if let Err(err) = fs::rename(&target_dir, &backup_dir) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(AppError::Biz(format!("备份旧版插件目录失败: {err}")));
+            }
         }
-        fs::rename(&staging_dir, &target_dir)
-            .map_err(|e| AppError::Biz(format!("落盘插件目录失败: {e}")))?;
+        if let Err(err) = fs::rename(&staging_dir, &target_dir) {
+            if had_existing_dir && backup_dir.exists() {
+                let _ = fs::rename(&backup_dir, &target_dir);
+            }
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(AppError::Biz(format!("落盘插件目录失败: {err}")));
+        }
+        if had_existing_dir && backup_dir.exists() {
+            let _ = fs::remove_dir_all(&backup_dir);
+        }
+
+        let existing_record = self
+            .storage
+            .read(|conn| plugin_repo::get_installed_plugin(conn, &manifest.id))?;
+        let preserved_enabled = existing_record
+            .as_ref()
+            .map(|item| item.enabled)
+            .unwrap_or(true);
 
         // 行内注释：仅允许在 manifest.permissions 声明范围内授予用户实际批准的权限。
         let declared_set: HashSet<&str> = manifest.permissions.iter().map(String::as_str).collect();
@@ -319,7 +344,7 @@ impl<'a> PluginPackageService<'a> {
             category: manifest.category.clone(),
             manifest_json,
             install_dir: target_dir.to_string_lossy().to_string(),
-            enabled: true,
+            enabled: preserved_enabled,
             granted_permissions,
             package_sha256: inspection.package_sha256,
             installed_at: now.clone(),
@@ -459,13 +484,19 @@ impl<'a> PluginPackageService<'a> {
 
     /// 卸载外部插件并清理安装目录；`keep_data` 为 `false` 时同步清理隔离 KV 数据。
     pub fn uninstall(&self, plugin_id: &str, keep_data: bool) -> Result<(), AppError> {
+        validate_plugin_id(plugin_id)?;
         let existing = self
             .storage
             .read(|conn| plugin_repo::get_installed_plugin(conn, plugin_id))?;
         if let Some(record) = existing {
-            let dir = PathBuf::from(&record.install_dir);
-            if dir.exists() {
-                let _ = fs::remove_dir_all(&dir);
+            if self.plugins_root.exists() {
+                if let Ok(expected_dir) =
+                    resolve_plugin_install_dir(&self.plugins_root, &record.plugin_id)
+                {
+                    if expected_dir.exists() {
+                        let _ = fs::remove_dir_all(&expected_dir);
+                    }
+                }
             }
         }
         self.storage
@@ -535,45 +566,102 @@ pub fn build_plugin_csp(granted_permissions: &[String], network_domains: &[Strin
     )
 }
 
-/// 校验插件 ID 合法性（禁止空格、斜杠及路径穿越字符）。
+/// 校验插件 ID 合法性（禁止空格、斜杠、空段、`..`、隐藏前缀及目录穿越语义）。
 pub fn validate_plugin_id(plugin_id: &str) -> Result<(), AppError> {
     let trimmed = plugin_id.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with("builtin.")
-        || !trimmed
+    let valid_chars = trimmed
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'));
+    let valid_boundaries = trimmed
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && trimmed
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+            .last()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    if trimmed.is_empty()
+        || !valid_chars
+        || !valid_boundaries
+        || trimmed.contains("..")
+        || trimmed.starts_with("builtin.")
     {
         return Err(AppError::Biz(format!(
-            "非法插件 ID（仅允许小写字母、数字、'.'、'-'、'_' 且不可使用 builtin. 前缀）: {plugin_id}"
+            "非法插件 ID（需以小写字母或数字起止，不可包含 '..' 或使用 builtin. 前缀）: {plugin_id}"
         )));
     }
     Ok(())
 }
 
-/// 校验插件 API 版本兼容性（宿主当前主版本为 `2.0.0`，兼容 `^2.0.0` / `>=2.0.0` / `2.x` / `^1.0.0`）。
+/// 严格解析插件安装目录并验证其直接位于 `plugins_root` 之下。
+fn resolve_plugin_install_dir(plugins_root: &Path, plugin_id: &str) -> Result<PathBuf, AppError> {
+    validate_plugin_id(plugin_id)?;
+    let root_canonical = plugins_root
+        .canonicalize()
+        .map_err(|e| AppError::Biz(format!("插件根目录不可访问: {e}")))?;
+    let target_dir = root_canonical.join(plugin_id);
+    if target_dir.parent() != Some(root_canonical.as_path())
+        || target_dir.file_name().and_then(|n| n.to_str()) != Some(plugin_id)
+    {
+        return Err(AppError::Biz(format!(
+            "非法插件安装路径（超出插件根目录边界）: {plugin_id}"
+        )));
+    }
+    Ok(target_dir)
+}
+
+/// 解析三段式 SemVer 数字元组 `(major, minor, patch)`。
+fn parse_semver_tuple(raw: &str) -> Result<(u64, u64, u64), AppError> {
+    let clean = raw.split('-').next().unwrap_or(raw).trim();
+    let mut parts = clean.split('.');
+    let major = parts
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .ok_or_else(|| AppError::Biz(format!("非法版本号格式: {raw}")))?;
+    let minor = match parts.next() {
+        None | Some("x") | Some("*") => 0,
+        Some(v) => v
+            .parse::<u64>()
+            .map_err(|_| AppError::Biz(format!("非法版本号格式: {raw}")))?,
+    };
+    let patch = match parts.next() {
+        None | Some("x") | Some("*") => 0,
+        Some(v) => v
+            .parse::<u64>()
+            .map_err(|_| AppError::Biz(format!("非法版本号格式: {raw}")))?,
+    };
+    if parts.next().is_some() {
+        return Err(AppError::Biz(format!("非法版本号格式: {raw}")));
+    }
+    Ok((major, minor, patch))
+}
+
+/// 校验插件 API 版本兼容性（基于宿主版本 `2.0.0` 执行完整 SemVer 范围校验）。
 fn validate_api_version(raw_api_version: &str) -> Result<(), AppError> {
     let trimmed = raw_api_version.trim();
     if trimmed.is_empty() {
         return Err(AppError::Biz("manifest.apiVersion 不能为空".to_string()));
     }
-    let host_major = HOST_PLUGIN_API_VERSION
-        .split('.')
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(2);
-    let cleaned = trimmed
-        .trim_start_matches('^')
-        .trim_start_matches('~')
-        .trim_start_matches(">=")
-        .trim();
-    let req_major = cleaned
-        .split('.')
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or_else(|| AppError::Biz(format!("非法 apiVersion 格式: {raw_api_version}")))?;
+    let host = parse_semver_tuple(HOST_PLUGIN_API_VERSION)?;
 
-    if req_major > host_major || req_major == 0 {
+    let compatible = if let Some(rest) = trimmed.strip_prefix(">=") {
+        let req = parse_semver_tuple(rest)?;
+        host >= req
+    } else if let Some(rest) = trimmed.strip_prefix('^') {
+        let req = parse_semver_tuple(rest)?;
+        req.0 == host.0 && host >= req
+    } else if let Some(rest) = trimmed.strip_prefix('~') {
+        let req = parse_semver_tuple(rest)?;
+        req.0 == host.0 && req.1 == host.1 && host >= req
+    } else if trimmed.ends_with(".x") || trimmed.ends_with(".*") {
+        let req = parse_semver_tuple(trimmed)?;
+        req.0 == host.0
+    } else {
+        let req = parse_semver_tuple(trimmed)?;
+        req.0 == host.0 && host >= req
+    };
+
+    if !compatible {
         return Err(AppError::Biz(format!(
             "插件 apiVersion ({raw_api_version}) 与当前宿主版本 ({HOST_PLUGIN_API_VERSION}) 不兼容"
         )));
@@ -717,7 +805,7 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_plugin_csp, PluginPackageService};
+    use super::{build_plugin_csp, validate_api_version, validate_plugin_id, PluginPackageService};
     use crate::storage::Storage;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
@@ -822,5 +910,23 @@ mod tests {
         service.uninstall("com.example.demo", false).unwrap();
         assert!(service.list_installed().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_directory_traversal_plugin_ids_and_incompatible_api_versions() {
+        assert!(validate_plugin_id("..").is_err());
+        assert!(validate_plugin_id(".").is_err());
+        assert!(validate_plugin_id(".hidden").is_err());
+        assert!(validate_plugin_id("a..b").is_err());
+        assert!(validate_plugin_id("builtin.demo").is_err());
+        assert!(validate_plugin_id("com.datastudio.qr-code").is_ok());
+
+        assert!(validate_api_version("^2.0.0").is_ok());
+        assert!(validate_api_version(">=2.0.0").is_ok());
+        assert!(validate_api_version("2.x").is_ok());
+        assert!(validate_api_version("^2.1.0").is_err());
+        assert!(validate_api_version(">=2.0.1").is_err());
+        assert!(validate_api_version("^3.0.0").is_err());
+        assert!(validate_api_version("^1.0.0").is_err());
     }
 }

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JSON Diff</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --border: #e2e8f0; --accent: #2563eb; }
+      [data-mode="dark"] { --bg: #0f172a; --card: #1e293b; --fg: #f1f5f9; --border: #334155; --accent: #60a5fa; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+      .toolbar { display: flex; align-items: center; gap: 8px; }
+      button { border: 1px solid var(--border); background: var(--accent); color: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+      .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; height: 48%; }
+      textarea { width: 100%; height: 100%; resize: none; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg); padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+      pre { flex: 1; margin: 0; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 12px; font-family: ui-monospace, monospace; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button id="btnCompare">对比结构差异</button>
+      <span id="summary" style="font-size:12px;opacity:.8">请输入左右两侧 JSON</span>
+    </div>
+    <div class="inputs">
+      <textarea id="left" placeholder="基准 JSON (Left)..."></textarea>
+      <textarea id="right" placeholder="目标 JSON (Right)..."></textarea>
+    </div>
+    <pre id="result">等待对比...</pre>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

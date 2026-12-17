@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Unicode 编解码</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --border: #e2e8f0; --accent: #2563eb; }
+      [data-mode="dark"] { --bg: #0f172a; --card: #1e293b; --fg: #f1f5f9; --border: #334155; --accent: #60a5fa; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+      .toolbar { display: flex; gap: 8px; }
+      button { border: 1px solid var(--border); background: var(--card); color: var(--fg); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+      button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+      textarea { flex: 1; resize: none; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg); padding: 12px; font-family: ui-monospace, monospace; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button class="primary" id="btnEncode">编码为 \uXXXX</button>
+      <button id="btnDecode">解码 Unicode</button>
+      <button id="btnCopy">复制输出</button>
+    </div>
+    <textarea id="input" placeholder="输入文本或 \u4e2d\u6587..."></textarea>
+    <textarea id="output" readonly placeholder="转换结果..."></textarea>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

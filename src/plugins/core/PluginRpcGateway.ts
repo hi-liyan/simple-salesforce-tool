@@ -234,16 +234,21 @@ export function createPluginRpcDispatcher(params: {
         params.host.insertTextToActiveEditor(String(args.text || ""));
         return true;
 
-      case "events.emit":
-        emitPluginEvent(String(args.eventName || ""), args.payload);
+      case "events.emit": {
+        const eventName = String(args.eventName || "").trim();
+        if (!eventName || eventName.startsWith("host:") || eventName.startsWith("terminal:")) {
+          throw new Error(`禁止通过通用事件总线发射保留前缀事件: ${eventName}`);
+        }
+        emitPluginEvent(eventName, args.payload);
         return true;
+      }
 
       case "capabilities.invoke": {
         const capName = String(args.capabilityName || "");
         const payload = (args.payload as Record<string, unknown>) || {};
         if (capName === "terminal:fill-command" || capName === "terminal:run-command") {
           requirePermission("terminal:send");
-          emitPluginEvent(capName, payload);
+          emitPluginEvent(`host:${capName}`, payload);
           return true;
         }
         const route = CAPABILITY_ROUTES[capName];

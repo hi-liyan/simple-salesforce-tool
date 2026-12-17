@@ -100,9 +100,9 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
     }
   }, [open, createTerminalTab]);
 
-  // 订阅插件事件总线：支持从命令库插件一键填入或执行命令。
+  // 订阅受控宿主终端事件（仅允许通过 terminal:send 权限网关触发）。
   useEffect(() => {
-    const unsubRun = subscribePluginEvent("terminal:run-command", (payload) => {
+    const unsubRun = subscribePluginEvent("host:terminal:run-command", (payload) => {
       const cmd = (payload as { command?: string } | null)?.command;
       if (!cmd) return;
       onOpen();
@@ -111,7 +111,7 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
         void viewportRef.current?.sendCommand(cmd, true);
       }, 40);
     });
-    const unsubFill = subscribePluginEvent("terminal:fill-command", (payload) => {
+    const unsubFill = subscribePluginEvent("host:terminal:fill-command", (payload) => {
       const cmd = (payload as { command?: string } | null)?.command;
       if (!cmd) return;
       onOpen();

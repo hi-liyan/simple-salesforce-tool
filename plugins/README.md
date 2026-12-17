@@ -1,18 +1,13 @@
-# 独立插件开发工作区（`plugins/`）
+# 外部插件开发工作区
 
-本目录专门用于按 `.sstplugin` 规范开发独立可安装插件，每个子目录对应一个独立插件：
+本文是仓库内插件的入口。开发者与 AI 请先阅读[外部插件开发规范](../docs/plugin-development-guide.md)，其中包含最小可运行示例、Manifest 字段、权限、SDK、AI 工具与验收说明。
 
-- `plugins/json-formatter/` (`com.sst.json-formatter`)
-- `plugins/json-diff/` (`com.sst.json-diff`)
-- `plugins/text-diff/` (`com.sst.text-diff`)
-- `plugins/qr-code/` (`com.sst.qr-code`)
-- `plugins/unicode-converter/` (`com.sst.unicode-converter`)
-- `plugins/command-library/` (`com.sst.command-library`)
+每个 `plugins/<名称>/` 保存一个插件的 `manifest.json` 和静态资源。`shared/sst-sdk.js` 是浏览器 SDK，不是独立插件；批量打包时会被放入每个归档的 `dist/sdk.js`。
 
-## 一键打包全部插件为 `.sstplugin`
+从仓库根目录执行：
 
-```bash
-node plugins/pack-all.mjs
+```sh
+pnpm pack:plugins
 ```
 
-打包产物默认输出到 `plugins/out/`（`.sstplugin` 文件），可在主程序右上角 **插件中心 -> 安装 .sstplugin** 直接选择安装。
+产物默认输出到 `dist-plugins/`。在桌面端打开 **插件中心 → 安装 .sstplugin**，审批权限后运行。对于仓库外的插件，参阅规范中的「单独打包与更新」。

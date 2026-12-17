@@ -191,9 +191,16 @@ export function PluginIframeHost({
         return;
       }
 
-      // 2) 处理插件对全局事件的订阅/退订。
+      // 2) 处理插件对全局事件的订阅/退订（禁止订阅 host: / terminal: 保留频道）。
       if (raw.channel === "sst:plugin-event-sub") {
-        if (raw.action === "subscribe" && raw.eventName) {
+        if (
+          !raw.eventName ||
+          raw.eventName.startsWith("host:") ||
+          raw.eventName.startsWith("terminal:")
+        ) {
+          return;
+        }
+        if (raw.action === "subscribe") {
           if (!subscribedMap.has(raw.eventName)) {
             const unsub = subscribePluginEvent(raw.eventName, (payload) => {
               targetWindow.postMessage(

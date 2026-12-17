@@ -131,7 +131,12 @@ export function PluginRuntimeProvider({
       getTheme: readHostTheme,
       getActiveSourceSummary,
       getActiveEditorSelection: () => getActiveEditorSelection?.() || "",
-      insertTextToActiveEditor: (text) => insertTextToActiveEditor?.(text),
+      insertTextToActiveEditor: (text) => {
+        if (!insertTextToActiveEditor) {
+          throw new Error("当前没有可用的查询编辑器写入能力");
+        }
+        insertTextToActiveEditor(text);
+      },
       openFileDialog: pickLocalFilesWithInput,
       saveFileDialog: async (options) =>
         triggerDownloadBase64(options.defaultName, options.contentBase64),

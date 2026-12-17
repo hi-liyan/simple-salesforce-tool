@@ -1,11 +1,13 @@
 {
-  "id": "com.sst.command-library",
+  "id": "com.datastudio.command-library",
   "name": "命令库",
-  "version": "1.0.0",
-  "apiVersion": "^1.0.0",
-  "description": "管理常用 SQL / CLI 命令片段，支持持久化存储、复制与一键插入当前查询编辑器。",
+  "version": "2.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "管理常用 SQL / CLI 命令片段，支持持久化存储、复制、插入当前查询编辑器与发送至终端。",
+  "author": "DataStudio",
   "category": "terminal",
   "mountTargets": ["dock-right", "workspace-tab"],
-  "permissions": ["storage", "workspace:write"],
-  "entry": "index.html"
+  "allowMultipleTabs": false,
+  "permissions": ["storage", "workspace:write", "clipboard:write", "terminal:send"],
+  "entry": "dist/index.html"
 }

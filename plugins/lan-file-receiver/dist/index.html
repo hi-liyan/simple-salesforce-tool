@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>局域网文件接收</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --border: #e2e8f0; --accent: #2563eb; }
+      [data-mode="dark"] { --bg: #0f172a; --card: #1e293b; --fg: #f1f5f9; --border: #334155; --accent: #60a5fa; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+      .toolbar { display: flex; gap: 8px; align-items: center; }
+      button { border: 1px solid var(--border); background: var(--accent); color: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+      button.ghost { background: var(--card); color: var(--fg); }
+      .card { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 12px; font-size: 12px; }
+      .files { flex: 1; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button id="btnToggle">启动接收服务</button>
+      <button class="ghost" id="btnRefresh">刷新文件列表</button>
+      <span id="statusText" style="font-size:12px;opacity:.8">未启动</span>
+    </div>
+    <div class="card" id="addrBox">点击「启动接收服务」生成局域网访问地址</div>
+    <div class="card files" id="fileList">暂无接收文件</div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

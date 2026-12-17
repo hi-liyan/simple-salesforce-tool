@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>命令库</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --border: #e2e8f0; --accent: #2563eb; }
+      [data-mode="dark"] { --bg: #0f172a; --card: #1e293b; --fg: #f1f5f9; --border: #334155; --accent: #60a5fa; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg); }
+      .wrap { display: flex; flex-direction: column; height: 100%; padding: 12px; gap: 10px; }
+      .form { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+      input, textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: inherit; background: var(--bg); color: var(--fg); }
+      button { border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; background: var(--card); color: var(--fg); cursor: pointer; font-size: 12px; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      .list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+      .item { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--card); }
+      .item-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-weight: 600; font-size: 12px; gap: 6px; }
+      pre { margin: 0; padding: 8px; border-radius: 8px; background: var(--bg); font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="form">
+        <input id="title" placeholder="命令名称（如：查询慢日志表）" />
+        <textarea id="cmd" rows="2" placeholder="命令内容或 SQL 模板..."></textarea>
+        <div style="display:flex;justify-content:flex-end">
+          <button class="primary" id="btnAdd">添加命令</button>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
