@@ -147,6 +147,8 @@ export function QueryWorkspaceTabs({
             id: tab.id,
             title: tab.title,
             icon: tabIcon,
+            statusTone: tab.statusTone,
+            titleTooltip: tab.statusTooltip,
             closable: true,
             renameable: false,
             surfaceStyle: surfaceStyles.surfaceStyle,

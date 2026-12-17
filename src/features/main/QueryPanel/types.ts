@@ -42,6 +42,10 @@ export type QueryWorkspaceTabItem = {
   objectName?: string;
   // Tab 绑定的数据源颜色：用于标签背景着色。
   sourceColor?: string;
+  // Tab 标题右侧状态圆点（可选）。
+  statusTone?: "idle" | "success" | "warning" | "error";
+  // Tab 悬停状态提示（可选）。
+  statusTooltip?: string;
 };
 
 // QueryPanel 渲染所需状态：集中约束 UI 输入，降低 MainPage 与子组件耦合。

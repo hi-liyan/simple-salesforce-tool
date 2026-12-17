@@ -46,6 +46,10 @@ export interface PluginSdkContext {
     }) => Promise<boolean>;
     openPlugin: (pluginId: string, params?: Record<string, unknown>) => Promise<void>;
     closeSelf: () => Promise<void>;
+    setTabStatus: (
+      tone: "none" | "idle" | "success" | "warning" | "error",
+      tooltip?: string
+    ) => Promise<void>;
   };
 
   theme: {
@@ -361,6 +365,9 @@ export async function initPluginSdk(timeoutMs = 10_000): Promise<PluginSdkContex
       },
       closeSelf: async () => {
         await callRpc("ui.closeSelf");
+      },
+      setTabStatus: async (tone, tooltip) => {
+        await callRpc("ui.setTabStatus", { tone, tooltip });
       }
     },
     theme: {

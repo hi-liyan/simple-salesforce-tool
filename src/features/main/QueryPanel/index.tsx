@@ -285,6 +285,9 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
                     active={active}
                     launchParams={matchedPluginTab?.launchParams}
                     launchNonce={matchedPluginTab?.launchNonce}
+                    onSetTabStatus={(tone, tooltip) =>
+                      usePluginTabsStore.getState().setPluginTabStatus(parsed.targetId, tone, tooltip)
+                    }
                     onCloseSelf={() => usePluginTabsStore.getState().closePluginTab(parsed.targetId)}
                   />
                 </div>

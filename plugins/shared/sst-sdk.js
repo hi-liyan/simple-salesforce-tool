@@ -188,7 +188,8 @@ export async function initPluginSdk(timeoutMs = 10000) {
       notify: (message, tone = "info") => callRpc("ui.notify", { message, tone }),
       confirm: (options) => callRpc("ui.confirm", options),
       openPlugin: (pluginId, params) => callRpc("ui.openPlugin", { pluginId, params }),
-      closeSelf: () => callRpc("ui.closeSelf")
+      closeSelf: () => callRpc("ui.closeSelf"),
+      setTabStatus: (tone, tooltip) => callRpc("ui.setTabStatus", { tone, tooltip })
     },
     theme: {
       getCurrent: () => callRpc("theme.getCurrent"),

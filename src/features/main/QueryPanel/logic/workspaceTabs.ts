@@ -36,6 +36,10 @@ export type PluginWorkspaceTab = {
   pluginId: string;
   // 插件展示名称。
   title: string;
+  // Tab 标题右侧状态圆点（可选）。
+  statusTone?: "idle" | "success" | "warning" | "error";
+  // Tab 悬停状态提示（可选）。
+  statusTooltip?: string;
 };
 
 // 统一工作区 Tab 项：用于 data/console/plugin 混合渲染。
@@ -52,6 +56,10 @@ export type WorkspaceTabItem = {
   objectName?: string;
   // Tab 绑定的数据源颜色：用于工作区标签背景着色。
   sourceColor?: string;
+  // Tab 标题右侧状态圆点（可选）。
+  statusTone?: "idle" | "success" | "warning" | "error";
+  // Tab 悬停状态提示（可选）。
+  statusTooltip?: string;
 };
 
 // 统一工作区 Tab 解析结果。
@@ -128,7 +136,9 @@ export function buildWorkspaceTabs(
     ...pluginTabs.map((tab) => ({
       id: buildPluginWorkspaceTabId(tab.tabId || tab.pluginId),
       kind: "plugin" as const,
-      title: tab.title
+      title: tab.title,
+      statusTone: tab.statusTone,
+      statusTooltip: tab.statusTooltip
     }))
   ];
 }

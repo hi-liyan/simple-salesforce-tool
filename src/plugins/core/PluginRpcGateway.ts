@@ -20,6 +20,10 @@ export interface PluginHostBridge {
   }) => Promise<boolean>;
   openPlugin: (pluginId: string, params?: Record<string, unknown>) => void;
   closeSelf: () => void;
+  setTabStatus?: (
+    tone: "none" | "idle" | "success" | "warning" | "error",
+    tooltip?: string
+  ) => void;
   getTheme: () => { mode: "light" | "dark"; tokens: Record<string, string> };
   getActiveSourceSummary: () => { id: string; name: string; sourceType: string } | null;
   getActiveEditorSelection: () => string;
@@ -216,6 +220,21 @@ export function createPluginRpcDispatcher(params: {
       case "ui.closeSelf":
         params.host.closeSelf();
         return true;
+
+      case "ui.setTabStatus": {
+        const rawTone = String(args.tone ?? "none");
+        const allowedTones = new Set(["none", "idle", "success", "warning", "error"]);
+        if (!allowedTones.has(rawTone)) {
+          throw new Error(`不支持的 Tab 状态指示类型: ${rawTone}`);
+        }
+        const tooltip =
+          typeof args.tooltip === "string" ? args.tooltip.trim().slice(0, 120) : undefined;
+        params.host.setTabStatus?.(
+          rawTone as "none" | "idle" | "success" | "warning" | "error",
+          tooltip
+        );
+        return true;
+      }
 
       case "theme.getCurrent":
         return params.host.getTheme();

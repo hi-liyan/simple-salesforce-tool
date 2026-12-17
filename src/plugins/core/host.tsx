@@ -12,6 +12,11 @@ type PluginHostProps = {
   active?: boolean;
   // 关闭当前插件实例的回调。
   onCloseSelf: () => void;
+  // 更新当前插件 Tab 状态圆点的回调。
+  onSetTabStatus?: (
+    tone: "none" | "idle" | "success" | "warning" | "error",
+    tooltip?: string
+  ) => void;
   // 可选启动参数。
   launchParams?: Record<string, unknown>;
   // 每次宿主带参重新激活时递增的 nonce，用于向已打开插件广播热更新参数。
@@ -19,7 +24,14 @@ type PluginHostProps = {
 };
 
 // 插件渲染宿主：统一从 PluginRuntimeProvider 获取宿主桥接，在独立 iframe 沙箱中运行外部插件。
-export function PluginHost({ pluginId, active = true, onCloseSelf, launchParams, launchNonce }: PluginHostProps) {
+export function PluginHost({
+  pluginId,
+  active = true,
+  onCloseSelf,
+  onSetTabStatus,
+  launchParams,
+  launchNonce
+}: PluginHostProps) {
   const manifest = getPlugin(pluginId);
   const { createHostBridge, registerSandboxHandle } = usePluginRuntime();
   const handleRef = useRef<PluginSandboxHandle | null>(null);
@@ -50,7 +62,10 @@ export function PluginHost({ pluginId, active = true, onCloseSelf, launchParams,
     };
   }, [pluginId]);
 
-  const hostBridge = useMemo(() => createHostBridge(onCloseSelf), [createHostBridge, onCloseSelf]);
+  const hostBridge = useMemo(() => {
+    const base = createHostBridge(onCloseSelf);
+    return onSetTabStatus ? { ...base, setTabStatus: onSetTabStatus } : base;
+  }, [createHostBridge, onCloseSelf, onSetTabStatus]);
 
   const handleRegister = useCallback(
     (handle: PluginSandboxHandle | null) => {
