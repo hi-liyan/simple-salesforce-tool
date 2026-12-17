@@ -1,10 +1,9 @@
 use chrono::Utc;
 use serde_json::{json, Value};
 
-use crate::ai::events::{AiAssistantMode, ToolCall, ToolDefinition, ToolResult};
+use crate::ai::events::{ToolCall, ToolDefinition, ToolResult};
 use crate::drivers::{DriverRegistry, ProviderCapabilities};
 use crate::services::metadata_service::MetadataService;
-use crate::services::query_service::QueryService;
 use crate::services::source_service::SourceService;
 use crate::services::sql_guard::{evaluate_sql_safety, SqlGuardContext, SqlGuardDecision};
 use crate::storage::Storage;
@@ -114,11 +113,8 @@ pub fn check_tool_write_gate(ctx: &AgentToolContext<'_>, call: &ToolCall) -> Wri
     }
 }
 
-/// 根据数据源能力与运行模式动态构造可用工具列表（完全驱动无关）。
-pub fn build_tools_for_mode(
-    mode: AiAssistantMode,
-    capabilities: &ProviderCapabilities,
-) -> Vec<ToolDefinition> {
+/// 根据数据源驱动能力动态构造 Agent 可用工具列表（仅元数据工具 + 控制台 SQL 调度工具，严禁直接查库回传数据）。
+pub fn build_agent_tools(capabilities: &ProviderCapabilities) -> Vec<ToolDefinition> {
     let mut tools = vec![
         ToolDefinition {
             name: "list_objects".to_string(),
@@ -172,61 +168,44 @@ pub fn build_tools_for_mode(
         });
     }
 
-    if mode == AiAssistantMode::Agent {
-        tools.push(ToolDefinition {
-            name: "get_sample_data".to_string(),
-            description: "采样读取指定表或对象的前几行数据（最多 10 行），快速了解字段实际值格式。"
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "objectName": { "type": "string", "description": "目标表名或对象名称" },
-                    "limit": { "type": "integer", "description": "采样行数，默认 5，最大 10" }
-                },
-                "required": ["objectName"]
-            }),
-            parallel_ok: false,
-        });
+    tools.push(ToolDefinition {
+        name: "execute_query".to_string(),
+        description: format!(
+            "在当前数据源调度查询控制台窗口执行 {} 语句：所有查询与写操作均由用户面前的控制台窗口透明执行，结果不回传给模型；写操作/高危 DDL 会先触发安全确认。",
+            capabilities.query_language.to_uppercase()
+        ),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "sql": { "type": "string", "description": "待调度执行的完整 SQL 或 SOQL 语句" },
+                "objectName": { "type": "string", "description": "可选主表/主对象名（用于字段类型映射）" }
+            },
+            "required": ["sql"]
+        }),
+        parallel_ok: false,
+    });
 
+    if capabilities.supports_ddl {
         tools.push(ToolDefinition {
-            name: "execute_query".to_string(),
-            description: format!(
-                "在当前数据源执行 {} 语句（查询结果会自动限制展示条数；写操作/高危 DDL 会触发安全确认）。",
-                capabilities.query_language.to_uppercase()
-            ),
+            name: "explain_query".to_string(),
+            description:
+                "调度查询控制台窗口对 SELECT 查询执行 EXPLAIN 执行计划分析（结果仅在控制台窗口展示，不回传给模型）。"
+                    .to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "sql": { "type": "string", "description": "待执行的完整 SQL 或 SOQL 语句" },
-                    "objectName": { "type": "string", "description": "可选主表/主对象名（用于字段类型映射）" }
+                    "sql": { "type": "string", "description": "待分析的 SELECT 查询语句" }
                 },
                 "required": ["sql"]
             }),
             parallel_ok: false,
         });
-
-        if capabilities.supports_ddl {
-            tools.push(ToolDefinition {
-                name: "explain_query".to_string(),
-                description:
-                    "对 SELECT 查询执行 EXPLAIN 执行计划分析，用于排查全表扫描与索引命中情况。"
-                        .to_string(),
-                parameters: json!({
-                    "type": "object",
-                    "properties": {
-                        "sql": { "type": "string", "description": "待分析的 SELECT 查询语句" }
-                    },
-                    "required": ["sql"]
-                }),
-                parallel_ok: false,
-            });
-        }
     }
 
     tools
 }
 
-/// 执行单个工具调用，并返回给模型的结构化文本结果。
+/// 执行单个只读元数据工具调用（SQL 执行工具统一在 agent_loop 中调度控制台窗口，严禁在此直接查库）。
 pub async fn execute_agent_tool(ctx: &AgentToolContext<'_>, call: &ToolCall) -> ToolResult {
     let res = match call.name.as_str() {
         "list_objects" => run_list_objects(ctx, &call.arguments).await,
@@ -237,10 +216,7 @@ pub async fn execute_agent_tool(ctx: &AgentToolContext<'_>, call: &ToolCall) -> 
             "local": chrono::Local::now().to_rfc3339()
         })
         .to_string()),
-        "get_sample_data" => run_sample_data(ctx, &call.arguments).await,
-        "execute_query" => run_execute_query(ctx, &call.arguments).await,
-        "explain_query" => run_explain_query(ctx, &call.arguments).await,
-        other => Err(format!("未知工具: {other}")),
+        other => Err(format!("不允许通过工具直接执行的操作: {other}")),
     };
 
     match res {
@@ -415,145 +391,4 @@ async fn run_get_object_ddl(ctx: &AgentToolContext<'_>, args: &Value) -> Result<
         .map_err(|e| e.to_string())?;
     let _ = metadata_service.cache_object_ddl(&ctx.source_id, object_name, &ddl);
     Ok(serde_json::to_string(&ddl).unwrap_or_default())
-}
-
-/// 采样查询前几行数据（统一走 QueryService 受安全网关与审计保护）。
-async fn run_sample_data(ctx: &AgentToolContext<'_>, args: &Value) -> Result<String, String> {
-    let object_name = args
-        .get("objectName")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    if object_name.is_empty() {
-        return Err("objectName 不能为空".to_string());
-    }
-    let limit = args
-        .get("limit")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(5)
-        .clamp(1, 10);
-
-    let query = if ctx.capabilities.query_language.eq_ignore_ascii_case("soql") {
-        // SOQL 需要显式字段列表，先从 describe 读取前 12 个字段。
-        let desc_json = run_describe_object(ctx, &json!({ "objectName": object_name })).await?;
-        let parsed: Value = serde_json::from_str(&desc_json).unwrap_or_default();
-        let field_names: Vec<String> = parsed
-            .get("fields")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| {
-                        item.get("name")
-                            .and_then(|n| n.as_str())
-                            .map(ToOwned::to_owned)
-                    })
-                    .take(12)
-                    .collect()
-            })
-            .unwrap_or_else(|| vec!["Id".to_string()]);
-        let select_cols = if field_names.is_empty() {
-            "Id".to_string()
-        } else {
-            field_names.join(", ")
-        };
-        format!("SELECT {select_cols} FROM {object_name} LIMIT {limit}")
-    } else {
-        let safe_name = object_name.replace('`', "");
-        format!("SELECT * FROM `{safe_name}` LIMIT {limit}")
-    };
-
-    run_execute_query(
-        ctx,
-        &json!({
-            "sql": query,
-            "objectName": object_name
-        }),
-    )
-    .await
-}
-
-/// 执行 SQL/SOQL 语句（严格经由 QueryService + SqlGuard + 审计落盘）。
-async fn run_execute_query(ctx: &AgentToolContext<'_>, args: &Value) -> Result<String, String> {
-    let sql = args
-        .get("sql")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    if sql.is_empty() {
-        return Err("sql 不能为空".to_string());
-    }
-    let object_name = args
-        .get("objectName")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-
-    let confirmed = is_write_sql_confirmed(ctx, sql);
-    let service = QueryService::new(ctx.storage, ctx.driver_registry);
-    let response = service
-        .execute_guarded_query(&ctx.source_id, sql, object_name, confirmed)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if response.status == "confirmation_required" {
-        return Err(response
-            .guard_decision
-            .reason()
-            .unwrap_or("该写操作需要用户二次确认后才能执行。")
-            .to_string());
-    }
-
-    let result = response.result.unwrap_or(crate::models::QueryResult {
-        total_size: 0,
-        records: Vec::new(),
-        column_types: None,
-        result_meta: None,
-        executed_sql: None,
-        rows_affected: None,
-    });
-    let sample_rows: Vec<_> = result.records.into_iter().take(30).collect();
-    Ok(json!({
-        "executedSql": response.executed_sql,
-        "durationMs": response.duration_ms,
-        "totalSize": result.total_size,
-        "returnedRows": sample_rows.len(),
-        "records": sample_rows
-    })
-    .to_string())
-}
-
-/// 执行 EXPLAIN 分析查询计划（仅在驱动支持时暴露）。
-async fn run_explain_query(ctx: &AgentToolContext<'_>, args: &Value) -> Result<String, String> {
-    if !ctx.capabilities.supports_ddl {
-        return Err("当前数据源不支持 EXPLAIN 执行计划".to_string());
-    }
-    let sql = args
-        .get("sql")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .trim_end_matches(';');
-    if sql.is_empty() {
-        return Err("sql 不能为空".to_string());
-    }
-    let explain_sql = if sql.to_ascii_lowercase().starts_with("explain") {
-        sql.to_string()
-    } else {
-        format!("EXPLAIN {sql}")
-    };
-    run_execute_query(ctx, &json!({ "sql": explain_sql })).await
-}
-
-trait GuardReasonExt {
-    fn reason(&self) -> Option<&str>;
-}
-
-impl GuardReasonExt for SqlGuardDecision {
-    fn reason(&self) -> Option<&str> {
-        match self {
-            SqlGuardDecision::Allow { .. } => None,
-            SqlGuardDecision::Deny { reason, .. } => Some(reason.as_str()),
-            SqlGuardDecision::RequireConfirmation { reason, .. } => Some(reason.as_str()),
-        }
-    }
 }

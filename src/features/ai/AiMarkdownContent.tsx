@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 type AiMarkdownContentProps = {
   // 待渲染的 Markdown 文本（不含已拆分的围栏代码块）。
@@ -80,7 +80,7 @@ function isTableSeparatorLine(line: string): boolean {
 }
 
 // 轻量安全 Markdown 渲染器：纯 React 节点输出（零 XSS 风险），支持 GFM 表格、标题、列表、引用与行内格式。
-export function AiMarkdownContent({ content }: AiMarkdownContentProps) {
+export const AiMarkdownContent = memo(function AiMarkdownContent({ content }: AiMarkdownContentProps) {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -237,4 +237,4 @@ export function AiMarkdownContent({ content }: AiMarkdownContentProps) {
   }
 
   return <div className="space-y-1.5">{blocks}</div>;
-}
+});

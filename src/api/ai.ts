@@ -5,7 +5,9 @@ import type {
   AiConfigView,
   AiConnectionTestResult,
   AiConversationRecord,
-  AiPromptTemplateRecord
+  AiPromptAuditRecord,
+  AiPromptTemplateRecord,
+  PromptRegistryInfoView
 } from "../types/ai";
 
 // AI 助手与多模型配置前端 IPC 封装。
@@ -21,8 +23,22 @@ export const aiApi = {
   // 测试 AI 模型连通性。
   testConfigConnection: (configId: string) =>
     invoke<AiConnectionTestResult>("ai_test_config_connection", { configId }),
-  // 拉取远端模型列表。
+  // 拉取远端模型列表（并同步更新配置记录）。
   listConfigModels: (configId: string) => invoke<string[]>("ai_list_config_models", { configId }),
+  // 预览或刷新模型列表（支持未保存配置表单）。
+  fetchModelsPreview: (payload: {
+    configId?: string | null;
+    baseUrl: string;
+    apiStyle?: string;
+    apiKey?: string | null;
+  }) => invoke<string[]>("ai_fetch_models_preview", payload),
+  // 查询 AI 提示词审计记录。
+  listPromptAudits: (sourceId?: string, limit?: number) =>
+    invoke<AiPromptAuditRecord[]>("ai_list_prompt_audits", { sourceId: sourceId || null, limit }),
+  // 清空 AI 提示词审计记录。
+  clearPromptAudits: () => invoke<void>("ai_clear_prompt_audits"),
+  // 获取集中维护的系统提示词注册表与版本指纹。
+  getPromptRegistryInfo: () => invoke<PromptRegistryInfoView>("ai_get_prompt_registry_info"),
   // 启动多轮流式 Agent 对话。
   startAgentStream: (request: AiAgentStreamRequest) => invoke<void>("ai_agent_stream", { request }),
   // 中断当前流式生成。

@@ -51,6 +51,11 @@ const MIGRATIONS: &[Migration] = &[
         id: "2026-12-15-v7-local-skills",
         up: migrate_v7_local_skills,
     },
+    Migration {
+        version: 8,
+        id: "2026-12-17-v8-ai-models-context-and-prompt-audit",
+        up: migrate_v8_ai_models_context_and_prompt_audit,
+    },
 ];
 
 /// 执行版本化增量迁移：基于 `PRAGMA user_version` 在事务内幂等推进。
@@ -395,6 +400,70 @@ fn ensure_legacy_data_sources_columns(tx: &Transaction<'_>) -> Result<(), AppErr
     Ok(())
 }
 
+/// V8 增量迁移：为 `ai_configs` 增加可用模型列表与上下文窗口配置，并创建 `ai_prompt_audit` 提示词审计表。
+fn migrate_v8_ai_models_context_and_prompt_audit(tx: &Transaction<'_>) -> Result<(), AppError> {
+    // 行内注释：先检查存量列再幂等追加，避免部分历史库重复 ADD COLUMN 报错。
+    let mut stmt = tx.prepare("PRAGMA table_info(ai_configs)")?;
+    let existing: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let alter_specs = [
+        (
+            "available_models_json",
+            "ALTER TABLE ai_configs ADD COLUMN available_models_json TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "context_window_k",
+            "ALTER TABLE ai_configs ADD COLUMN context_window_k INTEGER NOT NULL DEFAULT 64",
+        ),
+    ];
+
+    for (column, sql) in alter_specs {
+        if !existing.iter().any(|item| item == column) {
+            tx.execute(sql, [])?;
+        }
+    }
+
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS ai_prompt_audit (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            conversation_id TEXT NOT NULL DEFAULT '',
+            turn INTEGER NOT NULL DEFAULT 1,
+            call_kind TEXT NOT NULL DEFAULT 'agent_turn',
+            source_id TEXT NOT NULL DEFAULT '',
+            source_name TEXT NOT NULL DEFAULT '',
+            config_id TEXT NOT NULL DEFAULT '',
+            provider TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            context_window_k INTEGER NOT NULL DEFAULT 64,
+            prompt_version TEXT NOT NULL DEFAULT '',
+            system_prompt TEXT NOT NULL DEFAULT '',
+            messages_json TEXT NOT NULL DEFAULT '[]',
+            tools_json TEXT NOT NULL DEFAULT '[]',
+            response_text TEXT NOT NULL DEFAULT '',
+            reasoning_text TEXT NOT NULL DEFAULT '',
+            tool_calls_json TEXT NOT NULL DEFAULT '[]',
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'success',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ai_prompt_audit_created_at
+        ON ai_prompt_audit(created_at DESC, id DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_ai_prompt_audit_session
+        ON ai_prompt_audit(session_id, turn ASC);
+        "#,
+    )?;
+    Ok(())
+}
+
 /// 写入迁移执行日志。
 fn record_migration_log(
     tx: &Transaction<'_>,
@@ -466,7 +535,7 @@ mod tests {
         let user_version: i64 = storage
             .read(|conn| Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?))
             .unwrap();
-        assert_eq!(user_version, 7, "迁移完成后应推进到最新版本 7");
+        assert_eq!(user_version, 8, "迁移完成后应推进到最新版本 8");
 
         // 验证 V2 新建表与索引已就位，且未产生 stale backup。
         let has_stale_backup = fs::read_dir(&root)

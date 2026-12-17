@@ -21,6 +21,10 @@ pub struct AiConfigRecord {
     pub base_url: String,
     /// 默认模型名称。
     pub model: String,
+    /// 该配置下持久化维护的可用模型列表。
+    pub available_models: Vec<String>,
+    /// 上下文窗口大小（单位：K tokens，默认 64K）。
+    pub context_window_k: i64,
     /// 请求超时时间（毫秒）。
     pub timeout_ms: i64,
     /// 是否为默认配置。
@@ -59,6 +63,10 @@ pub struct AiConfigUpsertPayload {
     pub base_url: String,
     /// 模型名称。
     pub model: String,
+    /// 可用模型列表（为空或 None 时保留原有列表）。
+    pub available_models: Option<Vec<String>>,
+    /// 上下文窗口大小（单位：K tokens）。
+    pub context_window_k: Option<i64>,
     /// 密钥明文（编辑时留空或 None 表示保留原有密钥）。
     pub api_key: Option<String>,
     /// 超时毫秒数。
@@ -129,28 +137,48 @@ pub fn mask_secret_key(raw: &str) -> String {
     format!("{}****{}", &trimmed[..3], &trimmed[trimmed.len() - 4..])
 }
 
+/// 反序列化并去重模型列表 JSON。
+fn parse_models_json(raw: &str) -> Vec<String> {
+    let parsed: Vec<String> = serde_json::from_str(raw).unwrap_or_default();
+    let mut out = Vec::new();
+    for item in parsed {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+/// 将 `ai_configs` 查询行映射为 `AiConfigRecord`。
+fn map_ai_config_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiConfigRecord> {
+    let models_json: String = row.get(10)?;
+    let context_window_k: i64 = row.get(11)?;
+    Ok(AiConfigRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        provider: row.get(2)?,
+        api_style: row.get(3)?,
+        base_url: row.get(4)?,
+        model: row.get(5)?,
+        timeout_ms: row.get(6)?,
+        is_default: row.get::<_, i64>(7)? != 0,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+        available_models: parse_models_json(&models_json),
+        context_window_k: context_window_k.clamp(8, 2048),
+    })
+}
+
 /// 列出全部 AI 配置视图。
 pub fn list_ai_configs(storage: &Storage) -> Result<Vec<AiConfigView>, AppError> {
     let records = storage.read(|conn| {
         let mut stmt = conn.prepare(
-            "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at
+            "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at, available_models_json, context_window_k
              FROM ai_configs
              ORDER BY is_default DESC, updated_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(AiConfigRecord {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                provider: row.get(2)?,
-                api_style: row.get(3)?,
-                base_url: row.get(4)?,
-                model: row.get(5)?,
-                timeout_ms: row.get(6)?,
-                is_default: row.get::<_, i64>(7)? != 0,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-            })
-        })?;
+        let rows = stmt.query_map([], map_ai_config_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
     })?;
 
@@ -174,47 +202,21 @@ pub fn get_ai_config_with_secret(
     let record = storage.read(|conn| {
         if let Some(id) = config_id.map(str::trim).filter(|v| !v.is_empty()) {
             conn.query_row(
-                "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at
+                "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at, available_models_json, context_window_k
                  FROM ai_configs WHERE id = ?1",
                 params![id],
-                |row| {
-                    Ok(AiConfigRecord {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                        provider: row.get(2)?,
-                        api_style: row.get(3)?,
-                        base_url: row.get(4)?,
-                        model: row.get(5)?,
-                        timeout_ms: row.get(6)?,
-                        is_default: row.get::<_, i64>(7)? != 0,
-                        created_at: row.get(8)?,
-                        updated_at: row.get(9)?,
-                    })
-                },
+                map_ai_config_row,
             )
             .optional()
             .map_err(AppError::from)
         } else {
             conn.query_row(
-                "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at
+                "SELECT id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at, available_models_json, context_window_k
                  FROM ai_configs
                  ORDER BY is_default DESC, updated_at DESC
                  LIMIT 1",
                 [],
-                |row| {
-                    Ok(AiConfigRecord {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                        provider: row.get(2)?,
-                        api_style: row.get(3)?,
-                        base_url: row.get(4)?,
-                        model: row.get(5)?,
-                        timeout_ms: row.get(6)?,
-                        is_default: row.get::<_, i64>(7)? != 0,
-                        created_at: row.get(8)?,
-                        updated_at: row.get(9)?,
-                    })
-                },
+                map_ai_config_row,
             )
             .optional()
             .map_err(AppError::from)
@@ -267,6 +269,7 @@ pub fn upsert_ai_config(
         })
         .to_string();
     let timeout_ms = payload.timeout_ms.unwrap_or(60_000).clamp(3_000, 300_000);
+    let context_window_k = payload.context_window_k.unwrap_or(64).clamp(8, 2048);
 
     let saved = storage.write_tx(|tx| {
         let existing_count: i64 =
@@ -276,19 +279,40 @@ pub fn upsert_ai_config(
             tx.execute("UPDATE ai_configs SET is_default = 0 WHERE is_default = 1", [])?;
         }
 
-        let created_at: String = tx
+        let existing_meta: Option<(String, String)> = tx
             .query_row(
-                "SELECT created_at FROM ai_configs WHERE id = ?1",
+                "SELECT created_at, available_models_json FROM ai_configs WHERE id = ?1",
                 params![config_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .optional()?
+            .optional()?;
+        let created_at = existing_meta
+            .as_ref()
+            .map(|(c, _)| c.clone())
             .unwrap_or_else(|| now.clone());
+        // 行内注释：若本次保存未显式传入 availableModels，则保留数据库中已维护的模型列表。
+        let normalized_models = match payload.available_models.as_ref() {
+            Some(list) => {
+                let mut deduped = Vec::new();
+                for item in list {
+                    let trimmed = item.trim();
+                    if !trimmed.is_empty() && !deduped.iter().any(|x| x == trimmed) {
+                        deduped.push(trimmed.to_string());
+                    }
+                }
+                deduped
+            }
+            None => existing_meta
+                .as_ref()
+                .map(|(_, raw)| parse_models_json(raw))
+                .unwrap_or_default(),
+        };
+        let models_json = serde_json::to_string(&normalized_models).unwrap_or_else(|_| "[]".to_string());
 
         tx.execute(
             "INSERT INTO ai_configs (
-                id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                id, name, provider, api_style, base_url, model, timeout_ms, is_default, created_at, updated_at, available_models_json, context_window_k
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 provider = excluded.provider,
@@ -297,7 +321,9 @@ pub fn upsert_ai_config(
                 model = excluded.model,
                 timeout_ms = excluded.timeout_ms,
                 is_default = CASE WHEN excluded.is_default = 1 THEN 1 ELSE ai_configs.is_default END,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                available_models_json = excluded.available_models_json,
+                context_window_k = excluded.context_window_k",
             params![
                 config_id,
                 name,
@@ -308,7 +334,9 @@ pub fn upsert_ai_config(
                 timeout_ms,
                 if make_default { 1 } else { 0 },
                 created_at,
-                now
+                now,
+                models_json,
+                context_window_k
             ],
         )?;
 
@@ -348,6 +376,8 @@ pub fn upsert_ai_config(
             api_style,
             base_url: base_url.to_string(),
             model: model.to_string(),
+            available_models: normalized_models,
+            context_window_k,
             timeout_ms,
             is_default: is_default != 0,
             created_at,
@@ -585,6 +615,219 @@ pub fn delete_ai_prompt_template(storage: &Storage, template_id: &str) -> Result
             "DELETE FROM ai_prompt_templates WHERE id = ?1",
             params![template_id],
         )?;
+        Ok(())
+    })
+}
+
+/// 更新指定 AI 配置的可用模型列表（每次拉取模型列表后全量替换更新）。
+pub fn update_ai_config_models(
+    storage: &Storage,
+    config_id: &str,
+    models: &[String],
+) -> Result<(), AppError> {
+    let mut deduped = Vec::new();
+    for item in models {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !deduped.iter().any(|x| x == trimmed) {
+            deduped.push(trimmed.to_string());
+        }
+    }
+    let models_json = serde_json::to_string(&deduped).unwrap_or_else(|_| "[]".to_string());
+    let now = Utc::now().to_rfc3339();
+    storage.write_tx_retry(|tx| {
+        tx.execute(
+            "UPDATE ai_configs SET available_models_json = ?2, updated_at = ?3 WHERE id = ?1",
+            params![config_id, models_json, now],
+        )?;
+        Ok(())
+    })
+}
+
+/// AI 提示词与模型调用审计记录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPromptAuditRecord {
+    /// 审计主键 ID。
+    pub id: String,
+    /// 本次流式会话 ID。
+    pub session_id: String,
+    /// 所属对话 ID。
+    pub conversation_id: String,
+    /// Agent 循环轮次（从 1 开始）。
+    pub turn: i64,
+    /// 调用类型：`agent_turn` 或 `context_compact_summary`。
+    pub call_kind: String,
+    /// 目标数据源 ID。
+    pub source_id: String,
+    /// 目标数据源名称。
+    pub source_name: String,
+    /// 使用的 AI 配置 ID。
+    pub config_id: String,
+    /// 提供商标识。
+    pub provider: String,
+    /// 实际请求模型名。
+    pub model: String,
+    /// 上下文窗口大小（K tokens）。
+    pub context_window_k: i64,
+    /// 集中提示词注册表版本号/指纹。
+    pub prompt_version: String,
+    /// 实际下发的完整系统提示词。
+    pub system_prompt: String,
+    /// 脱敏后的完整请求消息列表 JSON。
+    pub messages_json: String,
+    /// 下发的工具定义摘要 JSON。
+    pub tools_json: String,
+    /// 模型响应正文。
+    pub response_text: String,
+    /// 模型深度思考内容。
+    pub reasoning_text: String,
+    /// 模型发起的工具调用 JSON。
+    pub tool_calls_json: String,
+    /// 输入 Token 数。
+    pub input_tokens: i64,
+    /// 输出 Token 数。
+    pub output_tokens: i64,
+    /// 调用耗时（毫秒）。
+    pub latency_ms: i64,
+    /// 调用状态：`success` / `error` / `cancelled`。
+    pub status: String,
+    /// 异常信息（如有）。
+    pub error_message: String,
+    /// 创建时间（RFC3339）。
+    pub created_at: String,
+}
+
+/// 提示词审计保留上限（滚动清理，避免 SQLite 无限膨胀）。
+const MAX_AI_PROMPT_AUDIT_ROWS: i64 = 500;
+
+/// 写入一条 AI 提示词审计记录，并自动滚动清理超出上限的早期记录。
+pub fn insert_ai_prompt_audit(
+    storage: &Storage,
+    record: &AiPromptAuditRecord,
+) -> Result<(), AppError> {
+    storage.write_tx_retry(|tx| {
+        tx.execute(
+            "INSERT INTO ai_prompt_audit (
+                id, session_id, conversation_id, turn, call_kind, source_id, source_name,
+                config_id, provider, model, context_window_k, prompt_version, system_prompt,
+                messages_json, tools_json, response_text, reasoning_text, tool_calls_json,
+                input_tokens, output_tokens, latency_ms, status, error_message, created_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                ?8, ?9, ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16, ?17, ?18,
+                ?19, ?20, ?21, ?22, ?23, ?24
+             )",
+            params![
+                record.id,
+                record.session_id,
+                record.conversation_id,
+                record.turn,
+                record.call_kind,
+                record.source_id,
+                record.source_name,
+                record.config_id,
+                record.provider,
+                record.model,
+                record.context_window_k,
+                record.prompt_version,
+                record.system_prompt,
+                record.messages_json,
+                record.tools_json,
+                record.response_text,
+                record.reasoning_text,
+                record.tool_calls_json,
+                record.input_tokens,
+                record.output_tokens,
+                record.latency_ms,
+                record.status,
+                record.error_message,
+                record.created_at
+            ],
+        )?;
+
+        // 行内注释：按时间倒序保留最近 MAX_AI_PROMPT_AUDIT_ROWS 条记录，防止审计库体积持续膨胀。
+        tx.execute(
+            "DELETE FROM ai_prompt_audit
+             WHERE id NOT IN (
+                SELECT id FROM ai_prompt_audit
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?1
+             )",
+            params![MAX_AI_PROMPT_AUDIT_ROWS],
+        )?;
+        Ok(())
+    })
+}
+
+/// 分页/条件查询 AI 提示词审计记录（按时间倒序）。
+pub fn list_ai_prompt_audits(
+    storage: &Storage,
+    source_id: Option<&str>,
+    limit: usize,
+) -> Result<Vec<AiPromptAuditRecord>, AppError> {
+    let safe_limit = limit.clamp(1, 500) as i64;
+    let normalized_source = source_id.map(str::trim).filter(|s| !s.is_empty());
+
+    storage.read(|conn| {
+        let mut sql = String::from(
+            "SELECT id, session_id, conversation_id, turn, call_kind, source_id, source_name,
+                    config_id, provider, model, context_window_k, prompt_version, system_prompt,
+                    messages_json, tools_json, response_text, reasoning_text, tool_calls_json,
+                    input_tokens, output_tokens, latency_ms, status, error_message, created_at
+             FROM ai_prompt_audit ",
+        );
+        if normalized_source.is_some() {
+            sql.push_str("WHERE source_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2");
+        } else {
+            sql.push_str("ORDER BY created_at DESC, id DESC LIMIT ?1");
+        }
+
+        let mut stmt = conn.prepare(&sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<AiPromptAuditRecord> {
+            Ok(AiPromptAuditRecord {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                conversation_id: row.get(2)?,
+                turn: row.get(3)?,
+                call_kind: row.get(4)?,
+                source_id: row.get(5)?,
+                source_name: row.get(6)?,
+                config_id: row.get(7)?,
+                provider: row.get(8)?,
+                model: row.get(9)?,
+                context_window_k: row.get(10)?,
+                prompt_version: row.get(11)?,
+                system_prompt: row.get(12)?,
+                messages_json: row.get(13)?,
+                tools_json: row.get(14)?,
+                response_text: row.get(15)?,
+                reasoning_text: row.get(16)?,
+                tool_calls_json: row.get(17)?,
+                input_tokens: row.get(18)?,
+                output_tokens: row.get(19)?,
+                latency_ms: row.get(20)?,
+                status: row.get(21)?,
+                error_message: row.get(22)?,
+                created_at: row.get(23)?,
+            })
+        };
+
+        let rows = if let Some(sid) = normalized_source {
+            stmt.query_map(params![sid, safe_limit], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map(params![safe_limit], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    })
+}
+
+/// 清空全部 AI 提示词审计记录。
+pub fn clear_ai_prompt_audits(storage: &Storage) -> Result<(), AppError> {
+    storage.write_tx_retry(|tx| {
+        tx.execute("DELETE FROM ai_prompt_audit", [])?;
         Ok(())
     })
 }

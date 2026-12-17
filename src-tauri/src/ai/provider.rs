@@ -159,12 +159,50 @@ pub async fn test_ai_connection(
     })
 }
 
-/// 拉取远端可用模型列表（OpenAI 兼容接口调用 `/models`，Anthropic 返回内置常用清单）。
+/// 拉取远端可用模型列表（OpenAI 兼容接口调用 `/models`，Anthropic 优先请求 `/v1/models` 失败时降级内置清单）。
 pub async fn list_remote_models(
     config: &AiConfigRecord,
     api_key: &str,
 ) -> Result<Vec<String>, AppError> {
+    let client = build_http_client(15_000)?;
+    let base = normalize_base_url(&config.base_url);
+
     if config.api_style.eq_ignore_ascii_case("anthropic_messages") {
+        let url = if base.ends_with("/v1") {
+            format!("{base}/models")
+        } else {
+            format!("{base}/v1/models")
+        };
+        if let Ok(resp) = client
+            .get(&url)
+            .header("x-api-key", api_key.trim())
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut models: Vec<String> = payload
+                        .get("data")
+                        .and_then(|d| d.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|item| {
+                                    item.get("id")
+                                        .and_then(|v| v.as_str())
+                                        .map(ToOwned::to_owned)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !models.is_empty() {
+                        models.sort();
+                        models.dedup();
+                        return Ok(models);
+                    }
+                }
+            }
+        }
         return Ok(vec![
             "claude-sonnet-4-20250514".to_string(),
             "claude-3-7-sonnet-latest".to_string(),
@@ -172,8 +210,6 @@ pub async fn list_remote_models(
         ]);
     }
 
-    let client = build_http_client(15_000)?;
-    let base = normalize_base_url(&config.base_url);
     let url = format!("{base}/models");
     let mut req = client.get(&url);
     if !api_key.trim().is_empty() {

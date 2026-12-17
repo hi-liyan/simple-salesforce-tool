@@ -1,6 +1,7 @@
 import { Crosshair, FoldVertical, Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ObjectDdl, ObjectDescribe, SalesforceObject, SalesforceSource } from "../../../../types";
+import { useAppStore } from "../../../../store/useAppStore";
 import { emitOpenSourceModal } from "../../../source-manager/sourceModalEvents.ts";
 import type { QuerySourceObjectSearchResult } from "../logic/sourceObjectSearch.ts";
 import { QuerySourceTree } from "./QuerySourceTree";
@@ -111,38 +112,39 @@ export function QuerySidebar({
   // 延迟检索当前聚焦数据源下的对象/表（同时本地数据源列表过滤在 Speed Search 内实时执行）。
   useEffect(() => {
     const normalizedKeyword = searchKeyword.trim();
-    if (!speedSearchOpen || !normalizedKeyword) {
-      searchRequestSeqRef.current += 1;
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
-    }
-
     const normalizedFocusedSourceId = String(focusedSourceId || "").trim();
     const currentTreeActions = treeActionsRef.current;
-    if (!normalizedFocusedSourceId || !currentTreeActions) {
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
+
+    if (!speedSearchOpen || !normalizedKeyword || !normalizedFocusedSourceId || !currentTreeActions) {
+      searchRequestSeqRef.current += 1;
+      const clearTimer = window.setTimeout(() => {
+        setSearchResults([]);
+        setSearchLoading(false);
+      }, 0);
+      return () => window.clearTimeout(clearTimer);
     }
 
     const currentSeq = searchRequestSeqRef.current + 1;
     searchRequestSeqRef.current = currentSeq;
-    setSearchLoading(true);
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
+      setSearchLoading(true);
       void (async () => {
         try {
           const results = await currentTreeActions.searchFocusedSourceObjects(normalizedKeyword);
-          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
-          setSearchResults(results);
+          if (!cancelled && searchRequestSeqRef.current === currentSeq) {
+            setSearchResults(results);
+          }
         } catch {
-          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
-          setSearchResults([]);
+          if (!cancelled && searchRequestSeqRef.current === currentSeq) {
+            setSearchResults([]);
+          }
         } finally {
-          if (cancelled || searchRequestSeqRef.current !== currentSeq) return;
-          setSearchLoading(false);
+          if (!cancelled && searchRequestSeqRef.current === currentSeq) {
+            setSearchLoading(false);
+          }
         }
       })();
     }, 160);
@@ -300,7 +302,10 @@ export function QuerySidebar({
             await onRefreshSources(sourceId, { skipObjectFetch: true }); // 行内注释：工作区同步阶段只复用已刷新的对象缓存，不重复拉取列表。
           }}
           onNotQueryableObjectClick={onNotQueryableObjectClick}
-          onFocusedSourceChange={setTreeFocusedSourceId}
+          onFocusedSourceChange={(nextSourceId) => {
+            setTreeFocusedSourceId(nextSourceId);
+            useAppStore.getState().setFocusedSourceId(nextSourceId); // 行内注释：同步左侧树聚焦数据源到全局瞬态，供 AI 助手与底部状态栏对齐。
+          }}
           onTypeToSearch={handleTypeToSearch}
           onReady={handleTreeReady}
         />

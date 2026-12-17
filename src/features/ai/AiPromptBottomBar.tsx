@@ -6,25 +6,22 @@ import {
   ChevronDown,
   Cpu,
   Hourglass,
-  MessageSquareText,
   Plus,
   Search,
   Square
 } from "lucide-react";
-import type { AiAssistantMode, AiConfigView, AiSkillAction } from "../../types/ai";
+import type { AiConfigView, AiSkillAction } from "../../types/ai";
 import { AI_SKILL_OPTIONS } from "./aiPromptUtils";
 
 type AiPromptBottomBarProps = {
-  // 当前运行模式（ask / agent）。
-  mode: AiAssistantMode;
-  onModeChange: (mode: AiAssistantMode) => void;
   // 当前快捷技能动作。
   action: AiSkillAction;
   onActionChange: (action: AiSkillAction) => void;
-  // 模型配置列表与当前选中配置 ID。
+  // 模型配置列表与当前选中配置 ID / 模型名称。
   configs: AiConfigView[];
   selectedConfigId: string;
-  onSelectConfigId: (configId: string) => void;
+  selectedModel: string;
+  onSelectConfigAndModel: (configId: string, model: string) => void;
   // 附件选择点击回调。
   onClickAttach: () => void;
   // 是否正在流式生成、是否可发送、是否有排队中任务。
@@ -35,15 +32,14 @@ type AiPromptBottomBarProps = {
   onStop: () => void;
 };
 
-// 底部动作栏（参考 DBX `data-ai-composer-actions`）：附件按钮、模式/技能合并选择器、模型选择器、发送/排队/停止按钮。
+// 底部动作栏：附件按钮、技能选择器、模型选择器（按配置展示已维护的模型列表）、发送/排队/停止按钮。
 export function AiPromptBottomBar({
-  mode,
-  onModeChange,
   action,
   onActionChange,
   configs,
   selectedConfigId,
-  onSelectConfigId,
+  selectedModel,
+  onSelectConfigAndModel,
   onClickAttach,
   streaming,
   canSubmit,
@@ -51,19 +47,19 @@ export function AiPromptBottomBar({
   onQueueSend,
   onStop
 }: AiPromptBottomBarProps) {
-  const [modePopoverOpen, setModePopoverOpen] = useState(false);
+  const [skillPopoverOpen, setSkillPopoverOpen] = useState(false);
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
-  const modeRootRef = useRef<HTMLDivElement | null>(null);
+  const skillRootRef = useRef<HTMLDivElement | null>(null);
   const modelRootRef = useRef<HTMLDivElement | null>(null);
 
-  // 点击外部时关闭模式或模型弹层。
+  // 点击外部时关闭技能或模型弹层。
   useEffect(() => {
-    if (!modePopoverOpen && !modelPopoverOpen) return;
+    if (!skillPopoverOpen && !modelPopoverOpen) return;
     function handlePointerDown(event: MouseEvent) {
       const target = event.target as Node;
-      if (modePopoverOpen && !modeRootRef.current?.contains(target)) {
-        setModePopoverOpen(false);
+      if (skillPopoverOpen && !skillRootRef.current?.contains(target)) {
+        setSkillPopoverOpen(false);
       }
       if (modelPopoverOpen && !modelRootRef.current?.contains(target)) {
         setModelPopoverOpen(false);
@@ -71,7 +67,7 @@ export function AiPromptBottomBar({
     }
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [modePopoverOpen, modelPopoverOpen]);
+  }, [skillPopoverOpen, modelPopoverOpen]);
 
   const activeSkill = AI_SKILL_OPTIONS.find((opt) => opt.value === action) ?? AI_SKILL_OPTIONS[0];
   const activeConfig =
@@ -79,17 +75,27 @@ export function AiPromptBottomBar({
     configs.find((cfg) => cfg.isDefault) ||
     configs[0] ||
     null;
+  const activeModelName = selectedModel || activeConfig?.model || "";
 
-  // 按关键词过滤模型配置。
-  const filteredConfigs = useMemo(() => {
+  // 按配置分组并按关键词过滤可选模型列表。
+  const groupedModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
-    if (!q) return configs;
-    return configs.filter(
-      (cfg) =>
-        cfg.name.toLowerCase().includes(q) ||
-        cfg.model.toLowerCase().includes(q) ||
-        cfg.provider.toLowerCase().includes(q)
-    );
+    return configs
+      .map((cfg) => {
+        const rawModels = Array.from(
+          new Set([cfg.model, ...(cfg.availableModels || [])].filter((m) => m.trim().length > 0))
+        );
+        const matchedModels = !q
+          ? rawModels
+          : cfg.name.toLowerCase().includes(q)
+            ? rawModels
+            : rawModels.filter((m) => m.toLowerCase().includes(q));
+        return {
+          config: cfg,
+          models: matchedModels
+        };
+      })
+      .filter((group) => group.models.length > 0);
   }, [configs, modelSearch]);
 
   return (
@@ -107,58 +113,21 @@ export function AiPromptBottomBar({
         <Plus size={14} />
       </button>
 
-      {/* 模式 + 技能合并选择器（对齐 DBX Combined mode + action selector）。 */}
-      <div ref={modeRootRef} className="relative">
+      {/* 快捷技能动作选择器（统一 Agent 能力，已移除 Ask 双模式）。 */}
+      <div ref={skillRootRef} className="relative">
         <button
           type="button"
-          title="切换 Ask/Agent 模式与技能动作"
-          onClick={() => setModePopoverOpen((v) => !v)}
+          title="切换 Agent 技能动作"
+          onClick={() => setSkillPopoverOpen((v) => !v)}
           className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-base-300/90 bg-base-100 px-2 text-[11px] text-neutral/80 hover:bg-base-200/70"
         >
-          {mode === "agent" ? (
-            <Bot size={12} className="shrink-0 text-primary" />
-          ) : (
-            <MessageSquareText size={12} className="shrink-0 text-primary" />
-          )}
-          <span className="font-medium">
-            {mode === "agent" ? "Agent" : "Ask"} · {activeSkill.label}
-          </span>
+          <Bot size={12} className="shrink-0 text-primary" />
+          <span className="font-medium">{activeSkill.label}</span>
           <ChevronDown size={11} className="shrink-0 opacity-60" />
         </button>
 
-        {modePopoverOpen && (
+        {skillPopoverOpen && (
           <div className="absolute bottom-full left-0 z-30 mb-1.5 w-56 rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl">
-            {/* Ask / Agent 双模式 Tab。 */}
-            <div className="mb-1.5 flex items-center gap-1 rounded-lg bg-base-200/60 p-0.5">
-              <button
-                type="button"
-                onClick={() => onModeChange("ask")}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
-                  mode === "ask"
-                    ? "bg-base-100 font-semibold text-primary shadow-2xs"
-                    : "text-neutral/70 hover:text-neutral"
-                }`}
-              >
-                <MessageSquareText size={11} />
-                <span>Ask</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onModeChange("agent")}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
-                  mode === "agent"
-                    ? "bg-base-100 font-semibold text-primary shadow-2xs"
-                    : "text-neutral/70 hover:text-neutral"
-                }`}
-              >
-                <Bot size={11} />
-                <span>Agent</span>
-              </button>
-            </div>
-
-            <div className="my-1 border-t border-base-300/70" />
-
-            {/* 技能动作列表。 */}
             <div className="max-h-52 space-y-0.5 overflow-y-auto">
               {AI_SKILL_OPTIONS.map((opt) => (
                 <button
@@ -166,7 +135,7 @@ export function AiPromptBottomBar({
                   type="button"
                   onClick={() => {
                     onActionChange(opt.value);
-                    setModePopoverOpen(false);
+                    setSkillPopoverOpen(false);
                   }}
                   className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
                     action === opt.value
@@ -188,22 +157,24 @@ export function AiPromptBottomBar({
 
       <span className="min-w-0 flex-1" />
 
-      {/* 模型配置选择器 Popover（带搜索过滤）。 */}
+      {/* 模型选择器 Popover（按配置分组展示已维护模型列表，支持搜索过滤）。 */}
       {configs.length > 0 && (
         <div ref={modelRootRef} className="relative min-w-0">
           <button
             type="button"
-            title={activeConfig ? `${activeConfig.name} (${activeConfig.model})` : "选择模型"}
+            title={activeConfig ? `${activeConfig.name} · ${activeModelName}` : "选择模型"}
             onClick={() => setModelPopoverOpen((v) => !v)}
-            className="inline-flex h-7 max-w-[160px] items-center gap-1 rounded-lg border border-base-300/90 bg-base-100 px-2 text-[11px] text-neutral/80 hover:bg-base-200/70"
+            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-lg border border-base-300/90 bg-base-100 px-2 text-[11px] text-neutral/80 hover:bg-base-200/70"
           >
             <Cpu size={11} className="shrink-0 text-primary/80" />
-            <span className="truncate">{activeConfig?.model || activeConfig?.name || "选择模型"}</span>
+            <span className="truncate font-mono text-[10.5px]">
+              {activeModelName || activeConfig?.name || "选择模型"}
+            </span>
             <ChevronDown size={11} className="shrink-0 opacity-60" />
           </button>
 
           {modelPopoverOpen && (
-            <div className="absolute bottom-full right-0 z-30 mb-1.5 w-64 rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl">
+            <div className="absolute bottom-full right-0 z-30 mb-1.5 w-72 rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl">
               <div className="relative mb-1.5">
                 <Search
                   size={12}
@@ -217,36 +188,41 @@ export function AiPromptBottomBar({
                   className="w-full rounded-lg border border-base-300 bg-base-200/35 py-1 pl-6 pr-2 text-[11px] outline-none focus:border-primary/60"
                 />
               </div>
-              <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                {filteredConfigs.length === 0 ? (
+              <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                {groupedModels.length === 0 ? (
                   <div className="px-2 py-2 text-center text-[11px] text-neutral/55">
-                    无匹配模型配置
+                    无匹配模型
                   </div>
                 ) : (
-                  filteredConfigs.map((cfg) => {
-                    const selected = cfg.id === activeConfig?.id;
-                    return (
-                      <button
-                        key={cfg.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectConfigId(cfg.id);
-                          setModelPopoverOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
-                          selected ? "bg-primary/10 text-primary" : "hover:bg-base-200/70"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{cfg.name}</span>
-                          <span className="block truncate text-[10px] text-neutral/55">
-                            {cfg.model}
-                          </span>
-                        </span>
-                        {selected && <Check size={12} className="shrink-0" />}
-                      </button>
-                    );
-                  })
+                  groupedModels.map(({ config: cfg, models }) => (
+                    <div key={cfg.id} className="space-y-0.5">
+                      <div className="flex items-center justify-between px-2 py-0.5 text-[10px] font-semibold text-neutral/55">
+                        <span className="truncate">{cfg.name}</span>
+                        <span className="shrink-0 font-mono">{cfg.contextWindowK || 64}K</span>
+                      </div>
+                      {models.map((modelName) => {
+                        const selected = cfg.id === activeConfig?.id && modelName === activeModelName;
+                        return (
+                          <button
+                            key={`${cfg.id}::${modelName}`}
+                            type="button"
+                            onClick={() => {
+                              onSelectConfigAndModel(cfg.id, modelName);
+                              setModelPopoverOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] ${
+                              selected ? "bg-primary/10 font-medium text-primary" : "hover:bg-base-200/70"
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1 truncate font-mono text-[10.5px]">
+                              {modelName}
+                            </span>
+                            {selected && <Check size={12} className="shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
                 )}
               </div>
             </div>

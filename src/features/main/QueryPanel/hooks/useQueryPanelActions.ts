@@ -44,7 +44,8 @@ type UseQueryPanelActionsInput = {
   createSoqlConsoleTab: (
     sourceMeta?: Partial<SourceBindingMeta>,
     initialSql?: string,
-    consoleMode?: "standard" | "diff"
+    consoleMode?: "standard" | "diff",
+    autoExecute?: boolean
   ) => string;
   // 激活工作区 Tab。
   setActiveWorkspaceTabId: (workspaceTabId: string) => void;
@@ -173,7 +174,7 @@ export function useQueryPanelActions({
     () => ({
       onSetViewMode: setViewMode,
       onOpenAuthWindow: openAuthWindow,
-      onOpenConsole: (source, initialSql, consoleMode = "standard") => {
+      onOpenConsole: (source, initialSql, consoleMode = "standard", autoExecute = false) => {
         const resolvedSource = source || resolveDefaultConsoleSource?.() || null;
         const targetSourceId = resolvedSource?.id || selectedSourceId;
         const targetSourceType = String(resolvedSource?.sourceType || selectedSourceType || "");
@@ -187,7 +188,8 @@ export function useQueryPanelActions({
             sourceColor: targetSourceColor
           },
           initialSql,
-          consoleMode
+          consoleMode,
+          autoExecute
         ); // 每次点击都新建并激活一个控制台 Tab。
         setActiveWorkspaceTabId(buildConsoleWorkspaceTabId(nextConsoleTabId)); // 激活新建的 console 工作区 Tab。
         setViewMode("query"); // 保持在统一 Query 工作区内切换，不跳离当前布局。

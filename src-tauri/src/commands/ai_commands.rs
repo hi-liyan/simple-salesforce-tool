@@ -113,6 +113,8 @@ pub fn save_llm_settings(
             api_style: existing.as_ref().map(|(c, _)| c.api_style.clone()),
             base_url: base_url.to_string(),
             model: model.to_string(),
+            available_models: None,
+            context_window_k: None,
             api_key: payload.api_key,
             timeout_ms: payload.timeout_ms.map(|v| v as i64),
             is_default: Some(true),
@@ -210,19 +212,158 @@ pub async fn ai_test_config_connection(
         .map_err(AppError::to_string_error)
 }
 
-/// 拉取指定 AI 配置的远端可用模型列表。
+/// 拉取指定 AI 配置的远端可用模型列表，并自动持久化更新到配置记录。
 #[tauri::command]
 pub async fn ai_list_config_models(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     config_id: String,
 ) -> Result<Vec<String>, String> {
-    let (config, api_key) =
-        crate::storage::ai_repo::get_ai_config_with_secret(&state.storage, Some(&config_id))
+    let cid = config_id.clone();
+    let app_read = app.clone();
+    let (config, api_key) = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_read.state::<AppState>();
+        crate::storage::ai_repo::get_ai_config_with_secret(&state.storage, Some(&cid))
             .map_err(AppError::to_string_error)?
-            .ok_or_else(|| format!("未找到 AI 配置: {config_id}"))?;
-    crate::ai::provider::list_remote_models(&config, &api_key)
+            .ok_or_else(|| format!("未找到 AI 配置: {cid}"))
+    })
+    .await
+    .map_err(|e| format!("读取配置线程失败: {e}"))??;
+
+    let models = crate::ai::provider::list_remote_models(&config, &api_key)
         .await
+        .map_err(AppError::to_string_error)?;
+
+    // 行内注释：每次成功拉取后同步覆盖持久化该配置维护的模型列表。
+    let models_save = models.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::storage::ai_repo::update_ai_config_models(&state.storage, &config_id, &models_save)
+            .map_err(AppError::to_string_error)
+    })
+    .await
+    .map_err(|e| format!("保存模型列表线程失败: {e}"))??;
+
+    Ok(models)
+}
+
+/// 预览或刷新模型列表（支持未保存表单直接拉取；若传入已有 configId 则同步持久化模型列表）。
+#[tauri::command]
+pub async fn ai_fetch_models_preview(
+    app: tauri::AppHandle,
+    config_id: Option<String>,
+    base_url: String,
+    api_style: Option<String>,
+    api_key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let trimmed_url = base_url.trim().to_string();
+    if trimmed_url.is_empty() {
+        return Err("Base URL 不能为空".to_string());
+    }
+    let normalized_id = config_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(ToOwned::to_owned);
+    let inline_key = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(ToOwned::to_owned);
+
+    let effective_key = if let Some(key) = inline_key {
+        key
+    } else if let Some(ref cid) = normalized_id {
+        let cid_read = cid.clone();
+        let app_read = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app_read.state::<AppState>();
+            crate::storage::ai_repo::read_ai_config_api_key(&state.storage, &cid_read)
+                .map_err(AppError::to_string_error)
+        })
+        .await
+        .map_err(|e| format!("读取密钥线程失败: {e}"))??
+    } else {
+        String::new()
+    };
+
+    let temp_cfg = crate::storage::ai_repo::AiConfigRecord {
+        id: normalized_id.clone().unwrap_or_default(),
+        name: "Preview".to_string(),
+        provider: "custom".to_string(),
+        api_style: api_style
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("completions")
+            .to_string(),
+        base_url: trimmed_url,
+        model: String::new(),
+        available_models: Vec::new(),
+        context_window_k: 64,
+        timeout_ms: 15_000,
+        is_default: false,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+
+    let models = crate::ai::provider::list_remote_models(&temp_cfg, &effective_key)
+        .await
+        .map_err(AppError::to_string_error)?;
+
+    if let Some(cid_save) = normalized_id {
+        let models_save = models.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<AppState>();
+            crate::storage::ai_repo::update_ai_config_models(
+                &state.storage,
+                &cid_save,
+                &models_save,
+            )
+            .map_err(AppError::to_string_error)
+        })
+        .await
+        .map_err(|e| format!("更新模型列表线程失败: {e}"))??;
+    }
+
+    Ok(models)
+}
+
+/// 分页/条件查询 AI 提示词审计记录（异步线程池执行）。
+#[tauri::command]
+pub async fn ai_list_prompt_audits(
+    app: tauri::AppHandle,
+    source_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::storage::ai_repo::AiPromptAuditRecord>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::storage::ai_repo::list_ai_prompt_audits(
+            &state.storage,
+            source_id.as_deref(),
+            limit.unwrap_or(200),
+        )
         .map_err(AppError::to_string_error)
+    })
+    .await
+    .map_err(|e| format!("查询提示词审计线程失败: {e}"))?
+}
+
+/// 清空 AI 提示词审计记录（异步线程池执行）。
+#[tauri::command]
+pub async fn ai_clear_prompt_audits(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::storage::ai_repo::clear_ai_prompt_audits(&state.storage)
+            .map_err(AppError::to_string_error)
+    })
+    .await
+    .map_err(|e| format!("清空提示词审计线程失败: {e}"))?
+}
+
+/// 获取集中维护的系统提示词模板注册表与当前版本指纹。
+#[tauri::command]
+pub fn ai_get_prompt_registry_info() -> crate::ai::prompts::PromptRegistryInfoView {
+    crate::ai::prompts::get_prompt_registry_info()
 }
 
 /// 启动多轮流式 Agent 对话（通过 `ai-agent-event` 事件流实时推送至前端）。
@@ -354,6 +495,8 @@ fn migrate_legacy_llm_settings_if_needed(state: &State<'_, AppState>) -> Result<
                     api_style: None,
                     base_url: parsed.base_url,
                     model: parsed.model,
+                    available_models: None,
+                    context_window_k: None,
                     api_key: if parsed.api_key.trim().is_empty() {
                         None
                     } else {

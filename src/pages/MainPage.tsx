@@ -39,8 +39,10 @@ import { QueryPanel } from "../features/main/QueryPanel";
 import { BottomConsoleDrawer } from "../features/terminal/BottomConsoleDrawer";
 import { SourceConnectionModal, type SourceConnectionModalMode } from "../features/source-manager/SourceConnectionModal";
 import { subscribeSourceActionEvent } from "../features/source-manager/sourceModalEvents";
-import { SettingsModal } from "../features/settings/SettingsModal";
+import { SettingsModal, type SettingsSectionKey } from "../features/settings/SettingsModal";
 import { LogAuditModal } from "../features/logs/LogAuditModal";
+import { resolveWorkingSource } from "../features/main/QueryPanel/logic/activeSourceResolution";
+import { getSourceColor } from "../features/main/QueryPanel/logic/sourceColor";
 import type { SalesforceSource } from "../types";
 
 // 启动版本检查标志：避免 React StrictMode 在开发环境重复触发新版本通知。
@@ -140,8 +142,9 @@ export function MainPage() {
   // 待确认删除的数据源。
   const [pendingDeleteSource, setPendingDeleteSource] = useState<SalesforceSource | null>(null);
   const [deletingSource, setDeletingSource] = useState(false);
-  // 应用设置弹窗开关（支持 Ctrl + , 快捷键）。
+  // 应用设置弹窗开关与初始定位分区（支持 Ctrl + , 快捷键）。
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionKey>("query-safety");
   // 日志与 SQL 审计中心弹窗开关。
   const [logAuditModalOpen, setLogAuditModalOpen] = useState(false);
   // 右侧停靠插件面板（如命令库 / 局域网接收）：默认收起，可从标题栏或插件中心开启。
@@ -281,6 +284,7 @@ export function MainPage() {
       if (event.key === "," || event.code === "Comma") {
         event.preventDefault();
         event.stopPropagation();
+        setSettingsInitialSection("query-safety");
         setSettingsModalOpen((prev) => !prev);
       }
     };
@@ -447,22 +451,50 @@ export function MainPage() {
 
   const registeredPlugins = useMemo(() => listPlugins(), [pluginCenterOpen, pluginRegistryTick]);
   const registeredDrivers = useMemo(() => listDataSourceDrivers(), []);
+  // 左侧数据源树当前聚焦的数据源 ID（同步自 QuerySidebar）。
+  const focusedSourceId = useAppStore((state) => state.focusedSourceId);
+
+  // 统一解析当前激活工作区数据源（单一权威真相，供 AI 助手与底部状态栏共用，避免后台未激活控制台 Tab 抢占）。
+  const activeWorkspaceSource = useMemo(() => {
+    const isConsoleActive = queryPanelViewState.activeWorkspaceTabKind === "console";
+    const activeConsoleTab = isConsoleActive
+      ? consoleTabs.find((tab) => tab.id === activeConsoleTabId) || null
+      : null;
+    const activeDataTab = !isConsoleActive ? queryPanelViewState.activeTab : null;
+    const activeTabStub = activeConsoleTab
+      ? { id: activeConsoleTab.id, kind: "console" as const, title: activeConsoleTab.name, sourceId: activeConsoleTab.sourceId }
+      : activeDataTab
+        ? { id: activeDataTab.bindingKey, kind: "data" as const, title: activeDataTab.objectName, sourceId: activeDataTab.sourceId || "" }
+        : null;
+    return resolveWorkingSource({
+      sources: queryPanelViewState.sources,
+      activeWorkspaceTab: activeTabStub,
+      focusedSourceId,
+      selectedSourceId: queryPanelViewState.selectedSourceId
+    });
+  }, [
+    activeConsoleTabId,
+    consoleTabs,
+    focusedSourceId,
+    queryPanelViewState.activeTab,
+    queryPanelViewState.activeWorkspaceTabKind,
+    queryPanelViewState.selectedSourceId,
+    queryPanelViewState.sources
+  ]);
+  const activeWorkspaceDriver = useMemo(
+    () => (activeWorkspaceSource ? getDataSourceDriver(String(activeWorkspaceSource.sourceType || "salesforce")) : null),
+    [activeWorkspaceSource]
+  );
 
   // 构建 AI 助手工作区上下文桥接：同步当前激活 Tab（Data / Console）的数据源、工作区状态摘要与按目标数据源的写回回调。
   const aiWorkspaceBridge = useMemo<AiWorkspaceContextBridge>(() => {
-    const activeConsoleTab =
-      consoleTabs.find((tab) => tab.id === activeConsoleTabId) || consoleTabs[0] || null;
-    const activeDataTab = queryPanelViewState.activeTab;
     const isConsoleActive = queryPanelViewState.activeWorkspaceTabKind === "console";
-    const boundSourceId =
-      (isConsoleActive ? activeConsoleTab?.sourceId : activeDataTab?.sourceId) ||
-      activeConsoleTab?.sourceId ||
-      activeDataTab?.sourceId ||
-      queryPanelViewState.selectedSourceId ||
-      queryPanelViewState.sources[0]?.id ||
-      "";
-    const boundSource =
-      queryPanelViewState.sources.find((s) => s.id === boundSourceId) || null;
+    const activeConsoleTab = isConsoleActive
+      ? consoleTabs.find((tab) => tab.id === activeConsoleTabId) || null
+      : null;
+    const activeDataTab = !isConsoleActive ? queryPanelViewState.activeTab : null;
+    const boundSource = activeWorkspaceSource;
+    const boundSourceId = boundSource?.id || "";
     const boundSourceType = String(
       boundSource?.sourceType ||
         (isConsoleActive ? activeConsoleTab?.sourceType : activeDataTab?.sourceType) ||
@@ -471,17 +503,13 @@ export function MainPage() {
     );
     const driver = getDataSourceDriver(boundSourceType);
 
-    // 格式化当前激活 Tab 的查询结果摘要（列名、总条数与前 3 行预览）。
+    // 格式化当前激活 Tab 的查询结果摘要（严格禁止向 AI 传递任何真实业务行数据，仅提供字段结构与条数统计）。
     const formatResultSummary = (records: Record<string, unknown>[], totalSize: number) => {
       if (!records || records.length === 0) {
         return totalSize > 0 ? `共 ${totalSize} 条（当前页暂无数据）` : "暂无查询结果";
       }
       const cols = Object.keys(records[0] || {}).filter((k) => k !== "attributes").slice(0, 20);
-      const sampleRows = records.slice(0, 3).map((row) => {
-        const raw = JSON.stringify(row);
-        return raw.length > 220 ? `${raw.slice(0, 220)}...` : raw;
-      });
-      return `已加载 ${records.length} 条（总计 ${totalSize} 条）；字段：[${cols.join(", ")}]；前 ${sampleRows.length} 行样本：${sampleRows.join(" | ")}`;
+      return `已加载 ${records.length} 条（总计 ${totalSize} 条）；字段：[${cols.join(", ")}]`;
     };
 
     // 组装工作区状态摘要，供 AI 了解当前激活视图、表名、筛选条件与查询结果。
@@ -555,7 +583,7 @@ export function MainPage() {
       },
       onExecuteSqlDirect: (sql, targetSourceId) => {
         queryPanelActions.onSetViewMode("query");
-        queryPanelActions.onOpenConsole(resolveTargetSource(targetSourceId), sql);
+        queryPanelActions.onOpenConsole(resolveTargetSource(targetSourceId), sql, "standard", true);
       }
     };
   }, [
@@ -568,7 +596,8 @@ export function MainPage() {
     queryPanelViewState.objects,
     queryPanelViewState.selectedSourceId,
     queryPanelViewState.selectedSourceType,
-    queryPanelViewState.sources
+    queryPanelViewState.sources,
+    activeWorkspaceSource
   ]);
 
   return (
@@ -591,6 +620,21 @@ export function MainPage() {
             }
           : null
       }
+      getActiveEditorSelection={() =>
+        aiWorkspaceBridge.selectedEditorSql || aiWorkspaceBridge.currentEditorSql || ""
+      }
+      insertTextToActiveEditor={(text) => {
+        const targetConsole =
+          consoleTabs.find((tab) => tab.id === activeConsoleTabId) || consoleTabs[0];
+        if (!targetConsole) {
+          throw new Error("当前没有打开的查询控制台，请先新建一个查询控制台后再插入");
+        }
+        patchConsoleTab(targetConsole.id, (tab) => {
+          const prev = tab.soqlDraft || "";
+          const next = prev.trim().length > 0 ? `${prev.replace(/\s+$/, "")}\n${text}` : text;
+          return { ...tab, soqlDraft: next };
+        });
+      }}
     >
       <AppShellLayout
       titleBar={
@@ -616,18 +660,41 @@ export function MainPage() {
           onOpenPluginCenter={() => setPluginCenterOpen(true)}
           onOpenTerminal={() => setBottomConsoleOpen((prev) => !prev)}
           onOpenSystemLogs={() => setLogAuditModalOpen(true)}
-          onOpenSettings={() => setSettingsModalOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialSection("query-safety");
+            setSettingsModalOpen(true);
+          }}
         />
       }
       statusBar={
         <>
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full bg-success" />
-            <span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-success" />
+            <span className="shrink-0">
               {startupState.loading
                 ? `正在后台恢复工作区：${startupState.stage.label} (${startupState.stage.progress}%)`
                 : "工作区已就绪"}
             </span>
+            <span className="text-neutral/30">|</span>
+            {activeWorkspaceSource ? (
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-neutral/80"
+                title={`当前激活数据源：${activeWorkspaceSource.name} (${activeWorkspaceDriver?.displayName || activeWorkspaceSource.sourceType || "salesforce"})`}
+              >
+                <span
+                  className="inline-block h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: getSourceColor(activeWorkspaceSource) || "#3b82f6" }}
+                />
+                <span className={`shrink-0 rounded px-1 py-0.2 font-mono text-[10px] font-medium ${activeWorkspaceDriver?.badgeClassName || "bg-base-200 text-neutral/70"}`}>
+                  {activeWorkspaceDriver?.badgeLabel || "DB"}
+                </span>
+                <span className="max-w-[220px] truncate font-medium text-neutral/90">
+                  {activeWorkspaceSource.name}
+                </span>
+              </span>
+            ) : (
+              <span className="text-[11px] text-neutral/50">未选择数据源</span>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -946,7 +1013,11 @@ export function MainPage() {
           )}
 
           {/* 应用设置中心弹窗（Ctrl + ,）。 */}
-          <SettingsModal open={settingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
+          <SettingsModal
+            open={settingsModalOpen}
+            initialSection={settingsInitialSection}
+            onClose={() => setSettingsModalOpen(false)}
+          />
 
           {/* 统一日志与 SQL 审计中心弹窗。 */}
           <LogAuditModal
@@ -1081,7 +1152,10 @@ export function MainPage() {
             <div className="min-w-0 flex-1">
               <AiAssistantPanel
                 workspaceBridge={aiWorkspaceBridge}
-                onOpenAiSettings={() => setSettingsModalOpen(true)}
+                onOpenAiSettings={() => {
+                  setSettingsInitialSection("llm");
+                  setSettingsModalOpen(true);
+                }}
                 onClose={() => setAiDockOpen(false)}
               />
             </div>

@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { aiApi } from "../api/ai";
 import type {
-  AiAssistantMode,
   AiChatMessage,
   AiConfigView,
   AiConversationRecord,
@@ -14,7 +13,6 @@ export type AiPendingLaunchIntent = {
   nonce: number;
   prompt: string;
   action: AiSkillAction;
-  mode?: AiAssistantMode;
   errorMessage?: string;
   selectedSql?: string;
   autoSend?: boolean;
@@ -27,12 +25,12 @@ type AiStoreState = {
   dockMaximized: boolean;
   // 右侧 AI 面板宽度（像素）。
   dockWidth: number;
-  // 当前运行模式（ask / agent）。
-  mode: AiAssistantMode;
   // 当前选中的快捷技能。
   action: AiSkillAction;
   // 当前选中的模型配置 ID（空表示使用默认配置）。
   selectedConfigId: string;
+  // 当前对话窗口选中的具体模型名称（可从配置维护的 availableModels 中切换）。
+  selectedModel: string;
   // 已加载的模型配置列表。
   configs: AiConfigView[];
   // 历史会话列表。
@@ -62,9 +60,10 @@ type AiStoreState = {
   toggleDockOpen: () => void;
   setDockMaximized: (maximized: boolean) => void;
   setDockWidth: (width: number) => void;
-  setMode: (mode: AiAssistantMode) => void;
   setAction: (action: AiSkillAction) => void;
   setSelectedConfigId: (configId: string) => void;
+  setSelectedModel: (model: string) => void;
+  selectConfigAndModel: (configId: string, model: string) => void;
   setBoundSourceId: (sourceId: string, followWorkspace?: boolean) => void;
   setStatusText: (text: string) => void;
   setStreamingState: (streaming: boolean, sessionId?: string) => void;
@@ -97,9 +96,9 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
   dockOpen: false,
   dockMaximized: false,
   dockWidth: 380,
-  mode: "agent",
   action: "general",
   selectedConfigId: "",
+  selectedModel: "",
   configs: [],
   conversations: [],
   promptTemplates: [],
@@ -117,9 +116,17 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
   toggleDockOpen: () => set((s) => ({ dockOpen: !s.dockOpen })),
   setDockMaximized: (maximized) => set({ dockMaximized: maximized }),
   setDockWidth: (width) => set({ dockWidth: Math.max(320, Math.min(720, Math.round(width))) }),
-  setMode: (mode) => set({ mode }),
   setAction: (action) => set({ action }),
-  setSelectedConfigId: (configId) => set({ selectedConfigId: configId }),
+  setSelectedConfigId: (configId) => {
+    const cfg = get().configs.find((c) => c.id === configId);
+    set({
+      selectedConfigId: configId,
+      selectedModel: cfg?.model || ""
+    });
+  },
+  setSelectedModel: (model) => set({ selectedModel: model }),
+  selectConfigAndModel: (configId, model) =>
+    set({ selectedConfigId: configId, selectedModel: model }),
   setBoundSourceId: (sourceId, followWorkspace = false) =>
     set({ boundSourceId: sourceId, sourceFollowsWorkspace: followWorkspace }),
   setStatusText: (text) => set({ statusText: text }),
@@ -134,11 +141,21 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
   loadConfigs: async () => {
     const configs = await aiApi.listConfigs().catch(() => []);
     const currentId = get().selectedConfigId;
-    const stillValid = configs.some((c) => c.id === currentId);
+    const currentModel = get().selectedModel;
+    const matchedCfg = configs.find((c) => c.id === currentId);
     const defaultCfg = configs.find((c) => c.isDefault) || configs[0];
+    const targetCfg = matchedCfg || defaultCfg;
+    const validModels = targetCfg
+      ? Array.from(new Set([targetCfg.model, ...(targetCfg.availableModels || [])].filter(Boolean)))
+      : [];
+    const nextModel =
+      matchedCfg && currentModel && validModels.includes(currentModel)
+        ? currentModel
+        : targetCfg?.model || "";
     set({
       configs,
-      selectedConfigId: stillValid ? currentId : defaultCfg?.id || ""
+      selectedConfigId: targetCfg?.id || "",
+      selectedModel: nextModel
     });
   },
 
@@ -173,7 +190,6 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
       activeConversationId: record.id,
       boundSourceId: restoredSourceId,
       sourceFollowsWorkspace: !restoredSourceId,
-      mode: record.mode === "agent" ? "agent" : "ask",
       messages: parseMessagesJson(record.messagesJson),
       streaming: false,
       activeStreamSessionId: "",
@@ -198,7 +214,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
     })),
 
   persistCurrentConversation: async (sourceId, sourceName) => {
-    const { activeConversationId, messages, mode, conversations } = get();
+    const { activeConversationId, messages, conversations } = get();
     if (messages.length === 0) return;
 
     const firstUserMsg = messages.find((m) => m.role === "user");
@@ -212,7 +228,7 @@ export const useAiStore = create<AiStoreState>((set, get) => ({
         title,
         sourceId,
         sourceName,
-        mode,
+        mode: "agent",
         messagesJson: JSON.stringify(messages),
         createdAt: existing?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString()

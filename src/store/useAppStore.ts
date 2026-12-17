@@ -107,6 +107,8 @@ function normalizePersistedTabs(state: Partial<LegacyAppState>): { tabs: TabStat
 type AppState = {
   // 当前选中的数据源 ID：仍用于左侧对象缓存与“新建控制台默认来源”等兼容场景。
   selectedSourceId: string;
+  // 左侧数据源树当前聚焦的数据源 ID（纯内存态，供 AI 助手与底部状态栏同步当前激活数据源）。
+  focusedSourceId: string;
   // 主页面视图模式。
   viewMode: MainViewMode;
   // Query 工作区左侧侧边栏宽度（像素）。
@@ -121,6 +123,8 @@ type AppState = {
   loading: boolean;
   // 更新选中数据源。
   setSelectedSourceId: (sourceId: string) => void;
+  // 更新左侧树当前聚焦的数据源。
+  setFocusedSourceId: (sourceId: string) => void;
   // 更新视图模式。
   setViewMode: (viewMode: MainViewMode) => void;
   // 更新 Query 工作区左侧侧边栏宽度。
@@ -157,6 +161,7 @@ export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
       selectedSourceId: "",
+      focusedSourceId: "",
       viewMode: "query" as MainViewMode,
       soqlSidebarWidth: 320,
       tabs: [],
@@ -165,6 +170,7 @@ export const useAppStore = create<AppState>()(
       loading: false,
 
       setSelectedSourceId: (sourceId) => set({ selectedSourceId: sourceId }),
+      setFocusedSourceId: (sourceId) => set({ focusedSourceId: sourceId }),
       setViewMode: (viewMode) => set({ viewMode: normalizeMainViewMode(viewMode) }),
       setSoqlSidebarWidth: (width) => set({ soqlSidebarWidth: Math.max(240, Math.min(1200, Math.round(width))) }),
       setActiveTabObjectName: (objectName) => set({ activeTabObjectName: objectName }),

@@ -245,6 +245,18 @@ export function SoqlExecutorWorkspace({
     [objectFieldsMap]
   );
 
+  // 响应外部调度（如 AI 助手）的自动执行请求：先清除瞬态 nonce，再执行控制台 SQL。
+  useEffect(() => {
+    if (!activeTab?.id || !activeTab.autoExecuteNonce) return;
+    const sqlToRun = activeTab.soqlDraft;
+    const tabId = activeTab.id;
+    storePatchTab(tabId, (tab) => ({ ...tab, autoExecuteNonce: undefined }));
+    if (sqlToRun.trim()) {
+      void executeBatchStatements(sqlToRun);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab?.id, activeTab?.autoExecuteNonce]);
+
   // 切换控制台 Tab 或数据源时同步拉取会话事务状态。
   async function refreshTransactionStatus(targetSourceId = effectiveSourceId, targetTabId = activeTab?.id || "") {
     if (!driver.capabilities.supportsInteractiveTransaction || !targetSourceId || !targetTabId) {
@@ -1653,7 +1665,6 @@ export function SoqlExecutorWorkspace({
                                 useAiStore.getState().triggerLaunchIntent({
                                   prompt: `请分析并修复这条执行报错的语句：\n\`\`\`sql\n${log.request}\n\`\`\``,
                                   action: "fix",
-                                  mode: "agent",
                                   errorMessage: log.errorMessage,
                                   autoSend: true
                                 })

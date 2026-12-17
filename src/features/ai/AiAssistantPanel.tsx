@@ -16,6 +16,7 @@ import type {
 import { AiConversationDrawer } from "./AiConversationDrawer";
 import { AiMessageList } from "./AiMessageList";
 import { AiPromptInput } from "./AiPromptInput";
+import { computeAdaptiveStepSize, sliceSafePrefix } from "./aiStreamUtils";
 import type {
   AiEditorSelectionChip,
   AiPromptAttachment,
@@ -46,9 +47,9 @@ export function AiAssistantPanel({
 }: AiAssistantPanelProps) {
   const {
     dockMaximized,
-    mode,
     action,
     selectedConfigId,
+    selectedModel,
     configs,
     conversations,
     promptTemplates,
@@ -61,9 +62,8 @@ export function AiAssistantPanel({
     statusText,
     pendingLaunchIntent,
     setDockMaximized,
-    setMode,
     setAction,
-    setSelectedConfigId,
+    selectConfigAndModel,
     setBoundSourceId,
     setStatusText,
     setStreamingState,
@@ -150,8 +150,12 @@ export function AiAssistantPanel({
     void loadPromptTemplates();
   }, [loadConfigs, loadConversations, loadPromptTemplates]);
 
+  // 立即排空所有挂起的增量文本与思考内容（用于流结束、出错或插入交互卡片前）。
   const flushBufferedDeltas = useCallback(() => {
-    deltaFlushFrameRef.current = null;
+    if (deltaFlushFrameRef.current !== null) {
+      window.cancelAnimationFrame(deltaFlushFrameRef.current);
+      deltaFlushFrameRef.current = null;
+    }
     const textChunk = pendingTextDeltaRef.current;
     const reasonChunk = pendingReasoningDeltaRef.current;
     pendingTextDeltaRef.current = "";
@@ -172,10 +176,48 @@ export function AiAssistantPanel({
     );
   }, [setMessages]);
 
+  // 自适应平滑吐字调度：每帧按队列积压动态消费字符，兼顾均匀流动性与低延迟追赶。
   const scheduleDeltaFlush = useCallback(() => {
     if (deltaFlushFrameRef.current !== null) return;
-    deltaFlushFrameRef.current = window.requestAnimationFrame(flushBufferedDeltas);
-  }, [flushBufferedDeltas]);
+
+    const step = () => {
+      deltaFlushFrameRef.current = null;
+      const targetId = activeAssistantMsgIdRef.current;
+      if (!targetId) {
+        pendingTextDeltaRef.current = "";
+        pendingReasoningDeltaRef.current = "";
+        return;
+      }
+
+      const textStep = computeAdaptiveStepSize(pendingTextDeltaRef.current.length);
+      const reasonStep = computeAdaptiveStepSize(pendingReasoningDeltaRef.current.length);
+      const textSlice = sliceSafePrefix(pendingTextDeltaRef.current, textStep);
+      const reasonSlice = sliceSafePrefix(pendingReasoningDeltaRef.current, reasonStep);
+
+      pendingTextDeltaRef.current = textSlice.rest;
+      pendingReasoningDeltaRef.current = reasonSlice.rest;
+
+      if (textSlice.head || reasonSlice.head) {
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === targetId
+              ? {
+                  ...msg,
+                  content: textSlice.head ? msg.content + textSlice.head : msg.content,
+                  reasoning: reasonSlice.head ? (msg.reasoning || "") + reasonSlice.head : msg.reasoning
+                }
+              : msg
+          )
+        );
+      }
+
+      if (pendingTextDeltaRef.current.length > 0 || pendingReasoningDeltaRef.current.length > 0) {
+        deltaFlushFrameRef.current = window.requestAnimationFrame(step);
+      }
+    };
+
+    deltaFlushFrameRef.current = window.requestAnimationFrame(step);
+  }, [setMessages]);
 
   // 发起一轮流式 Agent 对话（支持普通发送、结构化上下文与确认写操作重放）。
   const dispatchAgentTurn = useCallback(
@@ -345,8 +387,20 @@ export function AiAssistantPanel({
                 )
               );
               break;
+            case "dispatch_console_query":
+              // 行内注释：调度工作区查询控制台打开并执行 SQL，结果直接在主工作区表格展示。
+              bridgeRef.current.onExecuteSqlDirect(
+                payload.sql,
+                payload.source_id || targetSourceId
+              );
+              setStatusText("已在查询控制台执行 SQL");
+              break;
             case "context_compacted":
-              setStatusText(`已自动压缩早期 ${payload.removed_count} 条上下文`);
+              setStatusText(
+                payload.strategy === "prune"
+                  ? `已精简 ${payload.removed_count} 条早期工具输出`
+                  : `已语义压缩早期 ${payload.removed_count} 条上下文`
+              );
               break;
             case "write_sql_confirmation_required":
               flushBufferedDeltas();
@@ -423,9 +477,10 @@ export function AiAssistantPanel({
         const isSameAsWorkspace = targetSourceId === bridge.sourceId;
         await aiApi.startAgentStream({
           sessionId,
+          conversationId: currentState.activeConversationId,
           sourceId: targetSourceId,
           configId: currentState.selectedConfigId || null,
-          mode: currentState.mode,
+          model: currentState.selectedModel || null,
           action: currentState.action,
           prompt: effectivePrompt || "请结合上方挂载的上下文进行分析与解答。",
           history: historySnapshot,
@@ -492,7 +547,6 @@ export function AiAssistantPanel({
     if (!pendingLaunchIntent) return;
     const intent = pendingLaunchIntent;
     clearLaunchIntent();
-    if (intent.mode) setMode(intent.mode);
     setAction(intent.action);
     if (intent.autoSend) {
       void dispatchAgentTurn({
@@ -518,7 +572,7 @@ export function AiAssistantPanel({
         setInputDraft(intent.prompt);
       }
     }
-  }, [clearLaunchIntent, dispatchAgentTurn, pendingLaunchIntent, setAction, setMode]);
+  }, [clearLaunchIntent, dispatchAgentTurn, pendingLaunchIntent, setAction]);
 
   // 清空当前输入区与结构化上下文。
   function clearComposerInputs() {
@@ -680,11 +734,8 @@ export function AiAssistantPanel({
                 : m
             )
           );
-          void dispatchAgentTurn({
-            promptText: `我已确认执行该语句：\n\`\`\`sql\n${sql}\n\`\`\`\n请立即执行并反馈结果。`,
-            confirmedWriteSql: sql,
-            confirmedSourceId: sourceId
-          });
+          // 行内注释：所有 SQL 确认后统一调度用户查询控制台窗口透明执行，不再让后端 AI 工具直接执行 SQL。
+          workspaceBridge.onExecuteSqlDirect(sql, sourceId || effectiveSourceId);
         }}
         onCancelWriteSql={(messageId) => {
           setMessages((prev) =>
@@ -719,13 +770,12 @@ export function AiAssistantPanel({
           setInlineWarning("");
         }}
         hasSource={Boolean(effectiveSourceId)}
-        mode={mode}
-        onModeChange={setMode}
         action={action}
         onActionChange={setAction}
         configs={configs}
         selectedConfigId={selectedConfigId}
-        onSelectConfigId={setSelectedConfigId}
+        selectedModel={selectedModel}
+        onSelectConfigAndModel={selectConfigAndModel}
         availableObjects={effectiveAvailableObjects}
         selectedMentions={selectedMentions}
         onChangeMentions={setSelectedMentions}

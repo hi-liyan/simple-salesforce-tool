@@ -50,6 +50,8 @@ export type SoqlExecutorTab = SourceBindingMeta & {
   aiStreamRequestId: string;
   // 当前 Tab 记忆的手工占位符变量映射：随 Tab 持久化，不跨 Tab。
   manualVariables?: Record<string, ConsoleManualVariableEntry>;
+  // 外部调度（如 AI 助手）新建 Tab 时触发一次自动执行的瞬态 nonce。
+  autoExecuteNonce?: number;
 };
 
 // 控制台 Tab 持久化快照：按“完整页面状态”保存，恢复时重建瞬态标记。
@@ -196,8 +198,13 @@ type SoqlExecutorState = {
   setTabs: (tabs: SoqlExecutorTab[] | ((tabs: SoqlExecutorTab[]) => SoqlExecutorTab[])) => void;
   // 设置激活 Tab ID。
   setActiveTabId: (tabId: string | ((current: string) => string)) => void;
-  // 新建 Tab：创建时写入来源数据源上下文、可选初始 SQL 与控制台模式。
-  createTab: (sourceMeta?: Partial<SourceBindingMeta>, initialSql?: string, consoleMode?: ConsoleMode) => string;
+  // 新建 Tab：创建时写入来源数据源上下文、可选初始 SQL、控制台模式与是否自动执行。
+  createTab: (
+    sourceMeta?: Partial<SourceBindingMeta>,
+    initialSql?: string,
+    consoleMode?: ConsoleMode,
+    autoExecute?: boolean
+  ) => string;
   // 关闭指定 Tab（批量）。
   closeTabsByIds: (tabIds: string[]) => void;
   // 关闭单个 Tab。
@@ -230,11 +237,12 @@ export const useSoqlExecutorStore = create<SoqlExecutorState>()(
           activeTabId: typeof tabId === "function" ? tabId(state.activeTabId) : tabId
         })),
 
-      createTab: (sourceMeta = {}, initialSql = "", consoleMode = "standard") => {
+      createTab: (sourceMeta = {}, initialSql = "", consoleMode = "standard", autoExecute = false) => {
         const { tabs } = get();
         const nextTab = {
           ...createSoqlExecutorTab(tabs.length + 1, sourceMeta, consoleMode),
-          soqlDraft: initialSql || ""
+          soqlDraft: initialSql || "",
+          ...(autoExecute && (initialSql || "").trim() ? { autoExecuteNonce: Date.now() } : {})
         };
         set((state) => ({
           tabs: [...state.tabs, nextTab],

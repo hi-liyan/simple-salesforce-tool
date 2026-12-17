@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { FileText, ShieldCheck, X } from "lucide-react";
+import { FileText, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { SalesforceSource } from "../../types";
+import { AiPromptAuditTab } from "./AiPromptAuditTab";
 import { SqlAuditTab } from "./SqlAuditTab";
 import { SystemLogsTab } from "./SystemLogsTab";
 
@@ -13,9 +14,9 @@ type LogAuditModalProps = {
   sources: SalesforceSource[];
 };
 
-// 统一日志与 SQL 执行审计中心弹窗：融合 sql_execution_audit 与 system_logs 双视图。
+// 统一日志与 SQL/AI 审计中心弹窗：融合 sql_execution_audit、system_logs 与 ai_prompt_audit 三视图。
 export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
-  const [activeTab, setActiveTab] = useState<"audit" | "system">("audit");
+  const [activeTab, setActiveTab] = useState<"audit" | "system" | "ai-prompt">("audit");
 
   if (!open) return null;
 
@@ -54,6 +55,16 @@ export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
                 <FileText size={13} />
                 <span>系统运行日志</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("ai-prompt")}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                  activeTab === "ai-prompt" ? "bg-base-100 font-semibold text-primary shadow-2xs" : "text-neutral/70 hover:text-neutral"
+                }`}
+              >
+                <Sparkles size={13} />
+                <span>AI 提示词审计</span>
+              </button>
             </div>
           </div>
 
@@ -68,7 +79,13 @@ export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
 
         {/* 内容区。 */}
         <div className="min-h-0 flex-1 overflow-hidden">
-          {activeTab === "audit" ? <SqlAuditTab sources={sources} /> : <SystemLogsTab />}
+          {activeTab === "audit" ? (
+            <SqlAuditTab sources={sources} />
+          ) : activeTab === "system" ? (
+            <SystemLogsTab />
+          ) : (
+            <AiPromptAuditTab sources={sources} />
+          )}
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@ use tauri::State;
 use tokio::sync::Notify;
 
 use crate::ai::events::AgentChatMessage;
+use crate::ai::prompts::compat_turn_system_prompt;
 use crate::ai::provider::stream_model_turn;
 use crate::app_state::AppState;
 use crate::models::{
@@ -28,6 +29,8 @@ impl AiOrchestrator {
             api_style: "completions".to_string(),
             base_url: llm_settings.base_url.clone(),
             model: llm_settings.model.clone(),
+            available_models: vec![llm_settings.model.clone()],
+            context_window_k: 64,
             timeout_ms: llm_settings.timeout_ms as i64,
             is_default: true,
             created_at: String::new(),
@@ -45,7 +48,7 @@ impl AiOrchestrator {
         let output = stream_model_turn(
             &temp_cfg,
             &llm_settings.api_key,
-            "你是 DataStudio 数据库 AI 助手，请用简洁中文回答。",
+            compat_turn_system_prompt(),
             &messages,
             &[],
             &cancel_notify,

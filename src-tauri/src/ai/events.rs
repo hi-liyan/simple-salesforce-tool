@@ -1,20 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// AI 助手运行模式：ask 为只读问答与生成，agent 为可自主调用查询与诊断工具的多轮循环。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AiAssistantMode {
-    Ask,
-    Agent,
-}
-
-impl Default for AiAssistantMode {
-    fn default() -> Self {
-        Self::Ask
-    }
-}
-
 /// 工具定义：描述供模型调用的函数名、说明、JSON Schema 参数与是否允许并发执行。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,10 +108,19 @@ pub enum AgentEvent {
     },
     /// 生产环境或只读数据源写操作被安全网关硬拦截。
     ProductionWriteBlocked { sql: String, reason: String },
+    /// 调度前端查询控制台打开并执行只读查询（结果不回传给大模型）。
+    DispatchConsoleQuery {
+        source_id: String,
+        sql: String,
+        object_name: Option<String>,
+        auto_execute: bool,
+    },
     /// 历史上下文触发自动压缩。
     ContextCompacted {
         removed_count: usize,
         remaining_count: usize,
+        freed_tokens_est: usize,
+        strategy: String,
     },
     /// 整次 Agent 运行结束。
     AgentEnd {
@@ -153,13 +148,16 @@ pub struct AiAgentEventPayload {
 pub struct AiAgentStreamRequest {
     /// 本次流式请求唯一 ID（用于事件路由与取消中断）。
     pub session_id: String,
+    /// 所属对话记录 ID（用于提示词审计关联）。
+    #[serde(default)]
+    pub conversation_id: String,
     /// 目标数据源 ID。
     pub source_id: String,
     /// 指定使用的 AI 配置 ID（为空时自动使用默认配置）。
     pub config_id: Option<String>,
-    /// 运行模式：ask 或 agent。
+    /// 对话窗口临时指定的模型名称（为空时使用配置默认模型）。
     #[serde(default)]
-    pub mode: AiAssistantMode,
+    pub model: Option<String>,
     /// 快捷技能标识（general / generate / explain / optimize / fix / explore）。
     #[serde(default)]
     pub action: Option<String>,

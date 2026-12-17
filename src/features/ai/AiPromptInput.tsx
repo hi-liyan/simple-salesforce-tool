@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type {
-  AiAssistantMode,
   AiConfigView,
   AiPromptTemplateRecord,
   AiSkillAction
@@ -40,15 +39,14 @@ type AiPromptInputProps = {
   workspaceSourceName: string;
   onSelectSourceId: (sourceId: string) => void;
   hasSource: boolean;
-  // 当前模式与技能动作。
-  mode: AiAssistantMode;
-  onModeChange: (mode: AiAssistantMode) => void;
+  // 当前快捷技能动作。
   action: AiSkillAction;
   onActionChange: (action: AiSkillAction) => void;
-  // 模型配置列表与当前选中配置。
+  // 模型配置列表与当前选中配置/模型。
   configs: AiConfigView[];
   selectedConfigId: string;
-  onSelectConfigId: (configId: string) => void;
+  selectedModel: string;
+  onSelectConfigAndModel: (configId: string, model: string) => void;
   // 当前数据源可引用的表/对象名列表。
   availableObjects: string[];
   // 结构化 `@` 引用 Chips。
@@ -95,13 +93,12 @@ export function AiPromptInput({
   workspaceSourceName,
   onSelectSourceId,
   hasSource,
-  mode,
-  onModeChange,
   action,
   onActionChange,
   configs,
   selectedConfigId,
-  onSelectConfigId,
+  selectedModel,
+  onSelectConfigAndModel,
   availableObjects,
   selectedMentions,
   onChangeMentions,
@@ -283,12 +280,8 @@ export function AiPromptInput({
     window.addEventListener("mouseup", onMouseUp);
   }
 
-  // 输入框清空时重置历史回溯索引。
-  useEffect(() => {
-    if (!value) {
-      setHistoryIndex(-1);
-    }
-  }, [value]);
+  // 当输入框为空时派生重置历史回溯索引。
+  const effectiveHistoryIndex = value ? historyIndex : -1;
 
   // 统一处理键盘交互：IME 保护、`/` 与 `@` 弹层导航、历史提问回溯、Enter 发送。
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -359,8 +352,8 @@ export function AiPromptInput({
       textarea.selectionEnd === 0
     ) {
       event.preventDefault();
-      const nextIdx = Math.min(historyIndex + 1, promptHistory.length - 1);
-      if (historyIndex === -1) {
+      const nextIdx = Math.min(effectiveHistoryIndex + 1, promptHistory.length - 1);
+      if (effectiveHistoryIndex === -1) {
         draftBeforeHistoryRef.current = value;
       }
       setHistoryIndex(nextIdx);
@@ -370,13 +363,13 @@ export function AiPromptInput({
 
     if (
       event.key === "ArrowDown" &&
-      historyIndex >= 0 &&
+      effectiveHistoryIndex >= 0 &&
       textarea &&
       textarea.selectionStart === value.length &&
       textarea.selectionEnd === value.length
     ) {
       event.preventDefault();
-      const nextIdx = historyIndex - 1;
+      const nextIdx = effectiveHistoryIndex - 1;
       setHistoryIndex(nextIdx);
       onChange(
         nextIdx < 0
@@ -539,15 +532,14 @@ export function AiPromptInput({
           }}
         />
 
-        {/* 5. 底部动作栏（附件、模式/技能合并选择器、模型选择器、发送/排队/停止）。 */}
+        {/* 5. 底部动作栏（附件、技能选择器、模型选择器、发送/排队/停止）。 */}
         <AiPromptBottomBar
-          mode={mode}
-          onModeChange={onModeChange}
           action={action}
           onActionChange={onActionChange}
           configs={configs}
           selectedConfigId={selectedConfigId}
-          onSelectConfigId={onSelectConfigId}
+          selectedModel={selectedModel}
+          onSelectConfigAndModel={onSelectConfigAndModel}
           onClickAttach={() => fileInputRef.current?.click()}
           streaming={streaming}
           canSubmit={canSubmit}

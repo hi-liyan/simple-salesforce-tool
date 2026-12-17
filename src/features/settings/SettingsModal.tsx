@@ -32,8 +32,19 @@ const SETTINGS_NAV_ITEMS: {
   { key: "about", label: "关于与更新", keywords: "about version update github feedback", icon: Info }
 ];
 
-// DBX 风格设置中心弹窗：左侧分类导航与搜索 + 右侧模块化配置面板。
+// DBX 风格设置中心弹窗：外层控制显隐，每次打开重新挂载内容面板以自动定位 initialSection。
 export function SettingsModal({ open, onClose, initialSection = "query-safety" }: SettingsModalProps) {
+  if (!open) return null;
+  return <SettingsModalContent key={initialSection} onClose={onClose} initialSection={initialSection} />;
+}
+
+function SettingsModalContent({
+  onClose,
+  initialSection
+}: {
+  onClose: () => void;
+  initialSection: SettingsSectionKey;
+}) {
   const [activeKey, setActiveKey] = useState<SettingsSectionKey>(initialSection);
   const [searchKeyword, setSearchKeyword] = useState("");
 
@@ -44,8 +55,6 @@ export function SettingsModal({ open, onClose, initialSection = "query-safety" }
       (item) => item.label.toLowerCase().includes(q) || item.keywords.toLowerCase().includes(q)
     );
   }, [searchKeyword]);
-
-  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/30 backdrop-blur-[2px]" onClick={onClose}>

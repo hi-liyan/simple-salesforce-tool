@@ -1,8 +1,5 @@
 import type { SalesforceSource } from "./index";
 
-// AI 助手运行模式：ask 为只读问答与语句生成，agent 为可调用查询/诊断工具的多轮循环。
-export type AiAssistantMode = "ask" | "agent";
-
 // AI 快捷技能标识。
 export type AiSkillAction = "general" | "generate" | "explain" | "optimize" | "fix" | "explore";
 
@@ -14,6 +11,8 @@ export type AiConfigView = {
   apiStyle: string;
   baseUrl: string;
   model: string;
+  availableModels: string[];
+  contextWindowK: number;
   timeoutMs: number;
   isDefault: boolean;
   createdAt: string;
@@ -30,6 +29,8 @@ export type AiConfigUpsertPayload = {
   apiStyle?: string;
   baseUrl: string;
   model: string;
+  availableModels?: string[];
+  contextWindowK?: number;
   apiKey?: string | null;
   timeoutMs?: number;
   isDefault?: boolean;
@@ -60,7 +61,22 @@ export type AgentEvent =
       reason: string;
     }
   | { sessionId: string; type: "production_write_blocked"; sql: string; reason: string }
-  | { sessionId: string; type: "context_compacted"; removed_count: number; remaining_count: number }
+  | {
+      sessionId: string;
+      type: "dispatch_console_query";
+      source_id: string;
+      sql: string;
+      object_name?: string | null;
+      auto_execute: boolean;
+    }
+  | {
+      sessionId: string;
+      type: "context_compacted";
+      removed_count: number;
+      remaining_count: number;
+      freed_tokens_est?: number;
+      strategy?: string;
+    }
   | { sessionId: string; type: "agent_end"; input_tokens: number; output_tokens: number }
   | { sessionId: string; type: "error"; message: string };
 
@@ -114,7 +130,7 @@ export type AiConversationRecord = {
   title: string;
   sourceId: string;
   sourceName: string;
-  mode: AiAssistantMode;
+  mode: string;
   messagesJson: string;
   createdAt: string;
   updatedAt: string;
@@ -133,9 +149,10 @@ export type AiPromptTemplateRecord = {
 // 发起流式 Agent 请求参数。
 export type AiAgentStreamRequest = {
   sessionId: string;
+  conversationId?: string;
   sourceId: string;
   configId?: string | null;
-  mode: AiAssistantMode;
+  model?: string | null;
   action?: AiSkillAction;
   prompt: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
@@ -150,6 +167,48 @@ export type AiAgentStreamRequest = {
   confirmedSourceId?: string | null;
   confirmedPluginTools?: string[];
   maxTurns?: number;
+};
+
+// AI 提示词与模型调用审计记录。
+export type AiPromptAuditRecord = {
+  id: string;
+  sessionId: string;
+  conversationId: string;
+  turn: number;
+  callKind: string;
+  sourceId: string;
+  sourceName: string;
+  configId: string;
+  provider: string;
+  model: string;
+  contextWindowK: number;
+  promptVersion: string;
+  systemPrompt: string;
+  messagesJson: string;
+  toolsJson: string;
+  responseText: string;
+  reasoningText: string;
+  toolCallsJson: string;
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+  status: string;
+  errorMessage: string;
+  createdAt: string;
+};
+
+// 集中维护的系统提示词模板条目视图。
+export type PromptTemplateEntryView = {
+  key: string;
+  name: string;
+  description: string;
+  content: string;
+};
+
+// 提示词集中注册表元信息视图。
+export type PromptRegistryInfoView = {
+  promptVersion: string;
+  templates: PromptTemplateEntryView[];
 };
 
 // AI 编辑器上下文桥接：由当前激活工作区注入。
