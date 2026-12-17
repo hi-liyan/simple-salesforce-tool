@@ -7,6 +7,7 @@ import {
   normalizePresets,
   parseAwsTaskLines,
   readTarget,
+  resolveTunnelTabStatus,
   scope
 } from "../../plugins/aws-sso-tunnel/src/model.js";
 
@@ -66,4 +67,24 @@ test("插件本体构造通用 cli:start 请求并能反解析与识别输出", 
   ]);
   assert.equal(parsed.sessionId, "user-1");
   assert.equal(parsed.tunnelReady, true);
+});
+
+test("根据隧道状态正确推导 Tab 绿点、黄点与清除状态", () => {
+  const ready = resolveTunnelTabStatus(
+    [{ id: "t1", phase: "running", _meta: { kind: "tunnel", localPort: 3305 } }],
+    () => ({ tunnelReady: true })
+  );
+  assert.equal(ready.tone, "success");
+
+  const broken = resolveTunnelTabStatus(
+    [{ id: "t2", phase: "exited", exitCode: 1, message: "aws 已退出", _meta: { kind: "tunnel", localPort: 3305 } }],
+    () => ({ errorHint: "SSO 登录已过期" })
+  );
+  assert.equal(broken.tone, "warning");
+
+  const stopped = resolveTunnelTabStatus(
+    [{ id: "t3", phase: "stopped", _meta: { kind: "tunnel", localPort: 3305 } }],
+    () => ({})
+  );
+  assert.equal(stopped.tone, "none");
 });

@@ -207,3 +207,23 @@ export function parseAwsTaskLines(meta, lines, state = {}) {
   }
   return next;
 }
+
+/** 根据当前任务列表推导工作区 Tab 右侧状态圆点（success=绿点, warning=黄点, idle=灰点, none=无）。 */
+export function resolveTunnelTabStatus(tasks, getParsed) {
+  const tunnelTasks = (Array.isArray(tasks) ? tasks : []).filter((row) => row._meta?.kind === "tunnel");
+  const ready = tunnelTasks.filter((row) => row.phase === "running" && getParsed(row.id)?.tunnelReady);
+  if (ready.length > 0) {
+    const endpoints = ready.map((row) => `127.0.0.1:${row._meta.localPort}`).join(", ");
+    return { tone: "success", tooltip: `隧道监听中：${endpoints}` };
+  }
+  const starting = tunnelTasks.filter((row) => row.phase === "starting" || row.phase === "running");
+  if (starting.length > 0) {
+    return { tone: "idle", tooltip: "隧道正在建立连接…" };
+  }
+  const latestTunnel = tunnelTasks[0];
+  if (latestTunnel && (latestTunnel.phase === "failed" || (latestTunnel.phase === "exited" && latestTunnel.exitCode !== 0))) {
+    const hint = getParsed(latestTunnel.id)?.errorHint || latestTunnel.message || "隧道异常中断";
+    return { tone: "warning", tooltip: `隧道异常中断：${hint}` };
+  }
+  return { tone: "none", tooltip: "" };
+}

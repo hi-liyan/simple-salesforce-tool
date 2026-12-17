@@ -7,6 +7,7 @@ import {
   normalizePresets,
   parseAwsTaskLines,
   readTarget,
+  resolveTunnelTabStatus,
   scope
 } from "./model.js";
 
@@ -42,6 +43,8 @@ let saving = false;
 let fetching = false;
 let presets = [];
 let tasks = [];
+/** 最近一次同步到宿主 Tab 的状态签名，避免重复 RPC。 */
+let lastTabStatusSig = "";
 /** 最近一次读取到的可用 Profile 列表。 */
 let availableProfiles = [];
 /** 下拉菜单是否展开。 */
@@ -335,6 +338,12 @@ function renderTasks() {
     })
   );
   renderEndpoint();
+  const nextStatus = resolveTunnelTabStatus(tasks, (id) => parsedByTaskId.get(id));
+  const sig = `${nextStatus.tone}|${nextStatus.tooltip}`;
+  if (ctx?.ui?.setTabStatus && sig !== lastTabStatusSig) {
+    lastTabStatusSig = sig;
+    void ctx.ui.setTabStatus(nextStatus.tone, nextStatus.tooltip).catch(() => {});
+  }
 }
 
 /** 轮询通用宿主任务列表与增量输出行，并在插件内解析 AWS 状态。 */
