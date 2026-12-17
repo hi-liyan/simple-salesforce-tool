@@ -96,6 +96,8 @@ function buildZipBuffer(entries) {
 function collectFiles(dir, baseDir) {
   const results = [];
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    // 插件源码仅供本地构建，不打进用户安装包。
+    if (dir === baseDir && item.isDirectory() && item.name === "src") continue;
     const full = path.join(dir, item.name);
     if (item.isDirectory()) {
       results.push(...collectFiles(full, baseDir));

@@ -113,6 +113,7 @@ pnpm pack:plugins
 | `allowMultipleTabs` | 工作区是否允许同插件多实例，默认 `false`。多个实例共享该插件的 KV，不共享自己的 DOM 或临时状态。 |
 | `permissions` | 必须只列真正需要的权限；无权限写 `[]`。权限声明不是用户授予。 |
 | `networkDomains` | 仅随 `network:http` 使用。必须明确列出实际访问的具体来源，例如 `https://api.example.com`；不要留空来获得广泛联网权限，不使用通配域名。 |
+| `cliBinaries` | 仅随 `cli:exec` 使用（声明了 `cli:exec` 时必填）。必须明确列出允许调用的纯可执行程序名，例如 `["aws"]`；禁止路径分隔符、空格与 Shell/高危脚本解释器（`sh`、`bash`、`cmd`、`powershell`、`pwsh` 等）。 |
 | `entry`、`icon` | `entry` 默认 `dist/index.html`，推荐显式声明。`icon` 为可选的包内资源路径；不要依赖宿主一定采用自定义图标。 |
 | `launchParamsSchema` | 可选；标准 JSON Schema 对象，用于声明插件打开时可接收的 `launchParams` 字段与说明，无需 `ai:provider` 权限即可让 AI 助手自动适配并带参打开该插件 Tab。 |
 | `mcp` | 可选；仅在提供 AI 后台/无头计算工具时配置 `mcp.tools`。见第 5 节。 |
@@ -131,7 +132,8 @@ pnpm pack:plugins
 | `workspace:write` | `workspace.insertTextToActiveEditor(text)`：当前宿主追加到目标控制台草稿，不保证插入光标位置；没有打开的控制台时可能失败。**不会执行 SQL**，不能当成查询、写库或确认接口。 |
 | `network:http` | 允许在 CSP `connect-src` 下访问批准的来源；仍受浏览器 CORS 等规则限制。只有必要时才声明，不要利用其他接口扩大网络范围。 |
 | `network:lan-receiver` | 通过 `capabilities.invoke(name, payload?)` 使用 `lan-receiver:*` 的白名单操作；参考[局域网文件接收实现](../plugins/lan-file-receiver/dist/app.js)中的参数。启动监听、删除或清空文件必须由用户明确发起并说明影响。 |
-| `terminal:send` | 仅通过专用的 `capabilities.invoke` 使用受控终端能力。常规工具只做预填，先展示将发送的内容，不在加载或 AI 回调中执行终端命令。 |
+| `terminal:send` | 仅通过专用的 `capabilities.invoke` 使用受控终端能力（`terminal:fill-command`、`terminal:run-command`、`terminal:fill-new-tab`）。常规工具只做预填，先展示将发送的内容，不在加载或 AI 回调中执行终端命令。 |
+| `cli:exec` | 仅通过专用的 `capabilities.invoke` 使用通用受控 CLI 能力（`cli:start`、`cli:poll`、`cli:list`、`cli:stop`），且目标 `binary` 必须在 `manifest.cliBinaries` 白名单内。不经过 Shell，默认由宿主弹窗二次确认真实参数，所有调用与输出均记入「插件权限审计」。 |
 | `ai:provider` | `mcp.registerToolHandler(toolName, handler)`，为已声明的工具绑定实际处理函数。不会给予其他权限。 |
 
 `onChange`、`events.on`、`registerToolHandler` 都返回清理函数；短生命周期界面应在销毁时调用。事件总线不是保密渠道：使用 `<plugin-id>:<event>` 命名，只传小体积、非敏感的 JSON 数据，不自行发射 `host:`、`terminal:` 保留前缀（如需支持已打开 Tab 接收 AI 新参数，仅可订阅宿主下发的 `host:launch-params` 事件）。常见主题值为 `{ mode, tokens }`，不论宿主主题如何切换都要保证可读性。
