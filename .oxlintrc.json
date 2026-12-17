@@ -22,7 +22,6 @@
     "dist/**",
     "node_modules/**",
     "src-tauri/**",
-    "plugins/**",
-    "plugins-sdk/**"
+    "plugins/**"
   ]
 }
