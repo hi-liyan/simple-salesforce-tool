@@ -10,7 +10,9 @@ import {
   buildSelectedNodeId,
   collectRestorableSourceIds,
   normalizePersistedSourceTreeUiState,
-  sanitizePersistedSourceTreeUiState
+  sanitizePersistedSourceTreeUiState,
+  shouldPersistSourceTreeUiState,
+  shouldResetTreeStateOnEmptySources
 } from "../logic/sourceTreePersistence.ts";
 import { resolveNodeDoubleClickAction } from "../logic/sourceTreeInteractions.ts";
 import { searchSourceObjects, type QuerySourceObjectSearchResult } from "../logic/sourceObjectSearch.ts";
@@ -198,6 +200,8 @@ export function useSourceTreeState({
   const sourceLoadingPromiseRef = useRef<Record<string, Promise<SalesforceObject[]>>>({});
   // 持久化 UI 状态只恢复一次，避免后续用户交互被旧快照覆盖。
   const persistedUiAppliedRef = useRef(false);
+  // 记录是否已经加载过非空数据源列表：用于区分“启动尚未加载”与“运行时删除全部数据源”。
+  const hadSourcesRef = useRef(sources.length > 0);
 
   // 数据源索引：便于通过 sourceId 快速解析完整上下文。
   const sourceMap = useMemo(() => new Map(sources.map((source) => [source.id, source])), [sources]);
@@ -205,6 +209,10 @@ export function useSourceTreeState({
   // 监听持久化 hydration 完成：保证重启后首次进入 QueryPanel 也能拿到恢复后的树状态。
   useEffect(() => {
     if (persistHydrated) return;
+    if (useQuerySourceTreeStore.persist.hasHydrated()) {
+      setPersistHydrated(true); // 行内注释：若在首次渲染与 effect 之间已完成 hydration，立即同步状态。
+      return;
+    }
     const unsubscribe = useQuerySourceTreeStore.persist.onFinishHydration(() => {
       setPersistHydrated(true);
     });
@@ -268,9 +276,14 @@ export function useSourceTreeState({
   // 数据源列表变化时修正聚焦源，避免指向已删除 source。
   useEffect(() => {
     if (sources.length === 0) {
+      if (!shouldResetTreeStateOnEmptySources(hadSourcesRef.current)) {
+        return; // 行内注释：启动阶段数据源尚未加载完成时，保留已恢复的持久化焦点与展开状态。
+      }
+      hadSourcesRef.current = false; // 行内注释：运行时最后一个数据源被删除后重置标记并清空树状态。
       setTreeState(createEmptyTreeState(""));
       return;
     }
+    hadSourcesRef.current = true; // 行内注释：标记已完成过非空数据源加载。
     setTreeState((current) => {
       const nextTreeUiState = sanitizePersistedSourceTreeUiState(
         {
@@ -1100,12 +1113,22 @@ export function useSourceTreeState({
 
   // 将本地树 UI 状态持久化到 store，供切换 panel 与重启后恢复。
   useEffect(() => {
+    if (!shouldPersistSourceTreeUiState(persistHydrated, persistedUiAppliedRef.current, sources.length, hadSourcesRef.current)) {
+      return; // 行内注释：在 hydration 回灌和首屏数据源就绪前，禁止将空树状态写回持久化 store。
+    }
     setPersistedTreeUiState({
       selectedNodeId: treeState.selectedNodeId,
       focusedSourceId: treeState.focusedSourceId,
       expandedNodeIds: treeState.expandedNodeIds
     });
-  }, [setPersistedTreeUiState, treeState.expandedNodeIds, treeState.focusedSourceId, treeState.selectedNodeId]);
+  }, [
+    persistHydrated,
+    setPersistedTreeUiState,
+    sources.length,
+    treeState.expandedNodeIds,
+    treeState.focusedSourceId,
+    treeState.selectedNodeId
+  ]);
 
   // 根据持久化的展开/高亮状态恢复必要的数据源 children，确保重启后树内容能实际展开出来。
   useEffect(() => {

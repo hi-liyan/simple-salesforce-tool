@@ -4,7 +4,9 @@ import {
   collectRestorableSourceIds,
   normalizePersistedSourceTreeUiState,
   resolveSourceIdFromTreeNodeId,
-  sanitizePersistedSourceTreeUiState
+  sanitizePersistedSourceTreeUiState,
+  shouldPersistSourceTreeUiState,
+  shouldResetTreeStateOnEmptySources
 } from "../../src/features/main/QueryPanel/logic/sourceTreePersistence.ts";
 import type { SalesforceSource } from "../../src/types/index.ts";
 
@@ -101,4 +103,40 @@ test("collectRestorableSourceIds: 仅聚焦或选中 source 根节点时不应�
   );
 
   assert.deepEqual(next, []);
+});
+
+test("sanitizePersistedSourceTreeUiState: 已保存有效焦点时不应被 preferredSourceId 覆盖", () => {
+  const sources = [
+    createSource({ id: "mysql-1", name: "MySQL 1", sourceType: "mysql", sortOrder: 1 }),
+    createSource({ id: "sf-2", name: "Salesforce 2", sourceType: "salesforce", sortOrder: 2 })
+  ];
+
+  const next = sanitizePersistedSourceTreeUiState(
+    {
+      selectedNodeId: "source:mysql-1",
+      focusedSourceId: "mysql-1",
+      expandedNodeIds: []
+    },
+    sources,
+    "sf-2"
+  );
+
+  assert.deepEqual(next, {
+    selectedNodeId: "source:mysql-1",
+    focusedSourceId: "mysql-1",
+    expandedNodeIds: []
+  });
+});
+
+test("shouldResetTreeStateOnEmptySources: 启动空列表不应清空恢复状态，运行时删空才允许重置", () => {
+  assert.equal(shouldResetTreeStateOnEmptySources(false), false);
+  assert.equal(shouldResetTreeStateOnEmptySources(true), true);
+});
+
+test("shouldPersistSourceTreeUiState: 仅在 hydration 回灌且数据源就绪后才允许写回持久化", () => {
+  assert.equal(shouldPersistSourceTreeUiState(false, false, 0, false), false);
+  assert.equal(shouldPersistSourceTreeUiState(true, false, 2, true), false);
+  assert.equal(shouldPersistSourceTreeUiState(true, true, 0, false), false);
+  assert.equal(shouldPersistSourceTreeUiState(true, true, 2, true), true);
+  assert.equal(shouldPersistSourceTreeUiState(true, true, 0, true), true);
 });

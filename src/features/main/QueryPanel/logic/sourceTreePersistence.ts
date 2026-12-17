@@ -106,3 +106,19 @@ export function collectRestorableSourceIds(
 
   return [...sourceIds];
 }
+
+// 判断数据源列表为空时是否允许重置树状态：仅当此前已加载过数据源（运行时被全部删除）才重置，避免启动初期空列表抹除已恢复的焦点。
+export function shouldResetTreeStateOnEmptySources(hadSources: boolean): boolean {
+  return hadSources;
+}
+
+// 判断当前是否允许把树 UI 状态写回持久化 store：必须已完成 hydration 与快照回灌，且数据源已就绪或刚经历运行时清空。
+export function shouldPersistSourceTreeUiState(
+  persistHydrated: boolean,
+  persistedUiApplied: boolean,
+  sourcesCount: number,
+  hadSources: boolean
+): boolean {
+  if (!persistHydrated || !persistedUiApplied) return false;
+  return sourcesCount > 0 || hadSources;
+}
