@@ -531,7 +531,7 @@ pub fn build_plugin_csp(granted_permissions: &[String], network_domains: &[Strin
     };
 
     format!(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src {connect_src}; object-src 'none'; frame-ancestors 'none'; base-uri 'none';"
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src {connect_src}; object-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:* https://localhost:* http://tauri.localhost https://tauri.localhost tauri://localhost; base-uri 'none';"
     )
 }
 
@@ -765,6 +765,8 @@ mod tests {
         assert!(offline.contains("connect-src 'none'"));
         assert!(offline.contains("script-src 'self' 'wasm-unsafe-eval'"));
         assert!(offline.contains("worker-src 'self' blob:"));
+        assert!(!offline.contains("frame-ancestors 'none'"));
+        assert!(offline.contains("http://tauri.localhost"));
 
         let scoped = build_plugin_csp(
             &["network:http".to_string()],

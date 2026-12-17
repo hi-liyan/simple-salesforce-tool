@@ -70,7 +70,7 @@ flowchart TB
   * `Referrer-Policy: no-referrer`
   * **默认离线 CSP**（未授权 `network:http`）：
     ```http
-    Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none';
+    Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:* https://localhost:* http://tauri.localhost https://tauri.localhost tauri://localhost; base-uri 'none';
     ```
     > 注：允许 `'wasm-unsafe-eval'` 与 `worker-src 'self' blob:` 以支持插件在沙箱内运行 WebAssembly 与 Web Worker 处理本地计算密集型任务，同时仍严格禁止 JS `eval` 与任何远程脚本加载。
   * **授权网络后的 CSP**（已授权 `network:http`）：
