@@ -3,6 +3,7 @@ export async function initPluginSdk(timeoutMs = 10000) {
   const pendingRpc = new Map();
   const eventListeners = new Map();
   const mcpToolHandlers = new Map();
+  const beforeCloseHandlers = new Set();
 
   const callRpc = (method, args = {}) => {
     const requestId = `sdk-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -63,6 +64,17 @@ export async function initPluginSdk(timeoutMs = 10000) {
             }
           });
           replyPush(true, result);
+          return;
+        }
+        if (data.method === "lifecycle.beforeClose") {
+          for (const handler of Array.from(beforeCloseHandlers)) {
+            const allowed = await handler();
+            if (allowed === false) {
+              replyPush(true, false);
+              return;
+            }
+          }
+          replyPush(true, true);
           return;
         }
         throw new Error(`未知宿主推送方法: ${String(data.method)}`);
@@ -152,6 +164,12 @@ export async function initPluginSdk(timeoutMs = 10000) {
         }
       }),
     onBeforeClose: (handler) => {
+      beforeCloseHandlers.add(handler);
+      return () => {
+        beforeCloseHandlers.delete(handler);
+      };
+    },
+    onClosed: (handler) => {
       let fired = false;
       const invokeOnce = () => {
         if (fired) return;

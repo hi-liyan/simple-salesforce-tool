@@ -109,15 +109,16 @@ fn mask_sensitive_text(input: &str) -> String {
             i += 20;
             continue;
         }
-        // 行内注释：掩码 Bearer Token。
-        if bytes.len() >= i + 7
-            && input[i..].len() >= 7
-            && input[i..i + 7].eq_ignore_ascii_case("bearer ")
+        // 行内注释：掩码 Bearer Token（使用字节切片比较，避免在多字节 UTF-8 字符中间切片触发 panic）。
+        if bytes
+            .get(i..i + 7)
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"bearer "))
         {
             out.push_str(&input[i..i + 7]);
             out.push_str("***");
             i += 7;
             while i < bytes.len()
+                && bytes[i].is_ascii()
                 && !bytes[i].is_ascii_whitespace()
                 && bytes[i] != b'"'
                 && bytes[i] != b'\''
@@ -158,12 +159,14 @@ mod tests {
     #[test]
     fn masks_sensitive_tokens_and_records_lifecycle() {
         let masked = sanitize_audit_detail(
-            "Authorization: Bearer secret_token_123 key=AKIA1234567890ABCDEF",
+            "本地端口 3305 不可用，Authorization: Bearer secret_token_123 key=AKIA1234567890ABCDEF 测试",
         );
         assert!(!masked.contains("secret_token_123"));
         assert!(!masked.contains("AKIA1234567890ABCDEF"));
         assert!(masked.contains("Bearer ***"));
         assert!(masked.contains("AKIA****************"));
+        assert!(masked.contains("本地端口 3305 不可用"));
+        assert!(masked.contains("测试"));
 
         let storage = Storage::open_test().unwrap();
         let service = PluginAuditService::new(&storage);

@@ -5,9 +5,40 @@ import { PluginIframeHost, type PluginSandboxHandle } from "./PluginIframeHost.t
 import { usePluginRuntime } from "./PluginRuntimeProvider.tsx";
 import { getPlugin } from "./registry.ts";
 
+// 按 tabId（兼容 pluginId）索引的关闭前拦截回调表。
+const tabBeforeCloseHandlers = new Map<string, () => Promise<boolean>>();
+// 正在等待关闭确认的 Tab 集合：用户连续第二次点击关闭时直接强关，防止死锁。
+const pendingBeforeCloseTabs = new Set<string>();
+
+// 在关闭插件 Tab 前询问插件是否允许关闭；支持插件弹出确认框，双击强关或异常时默认放行。
+export async function requestPluginTabBeforeClose(tabIdOrPluginId: string): Promise<boolean> {
+  if (pendingBeforeCloseTabs.has(tabIdOrPluginId)) {
+    pendingBeforeCloseTabs.delete(tabIdOrPluginId);
+    return true;
+  }
+  const handler = tabBeforeCloseHandlers.get(tabIdOrPluginId);
+  if (!handler) return true;
+  pendingBeforeCloseTabs.add(tabIdOrPluginId);
+  let timer: number | undefined;
+  try {
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timer = window.setTimeout(() => resolve(true), 60_000);
+    });
+    const allowed = await Promise.race([handler(), timeoutPromise]);
+    return allowed !== false;
+  } catch {
+    return true;
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+    pendingBeforeCloseTabs.delete(tabIdOrPluginId);
+  }
+}
+
 type PluginHostProps = {
   // 目标插件 ID。
   pluginId: string;
+  // 当前工作区插件 Tab 实例 ID（用于多实例精确路由）。
+  tabId?: string;
   // 当前插件 Tab 是否处于前台激活状态。
   active?: boolean;
   // 关闭当前插件实例的回调。
@@ -26,6 +57,7 @@ type PluginHostProps = {
 // 插件渲染宿主：统一从 PluginRuntimeProvider 获取宿主桥接，在独立 iframe 沙箱中运行外部插件。
 export function PluginHost({
   pluginId,
+  tabId,
   active = true,
   onCloseSelf,
   onSetTabStatus,
@@ -69,15 +101,18 @@ export function PluginHost({
 
   const handleRegister = useCallback(
     (handle: PluginSandboxHandle | null) => {
+      const routeKey = tabId || pluginId;
       if (handle) {
         handleRef.current = handle;
         registerSandboxHandle(pluginId, handle);
+        tabBeforeCloseHandlers.set(routeKey, handle.requestBeforeClose);
       } else if (handleRef.current) {
         registerSandboxHandle(pluginId, null);
+        tabBeforeCloseHandlers.delete(routeKey);
         handleRef.current = null;
       }
     },
-    [pluginId, registerSandboxHandle]
+    [pluginId, tabId, registerSandboxHandle]
   );
 
   if (!manifest) {

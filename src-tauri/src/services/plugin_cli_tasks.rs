@@ -91,7 +91,10 @@ impl PluginCliTasks {
         request: CliStartRequest,
         app_handle: Option<tauri::AppHandle>,
     ) -> Result<CliTaskView, String> {
-        let mut entries = self.entries.lock().map_err(|_| "CLI 任务锁不可用。")?;
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let plugin_name = match Self::authorize(storage, &owner, Some(&request.binary)) {
             Ok(name) => name,
             Err(err) => {
@@ -197,7 +200,10 @@ impl PluginCliTasks {
         id: &str,
         cursor: Option<usize>,
     ) -> Result<CliPollResponse, String> {
-        let entries = self.entries.lock().map_err(|_| "CLI 任务锁不可用。")?;
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let entry = entries
             .iter()
             .find(|entry| entry.owner == owner && entry.view.lock().is_ok_and(|view| view.id == id))
@@ -218,7 +224,10 @@ impl PluginCliTasks {
 
     /// 只允许查询调用方自己创建的任务列表。
     pub fn list(&self, owner: &str) -> Result<Vec<CliTaskView>, String> {
-        let entries = self.entries.lock().map_err(|_| "CLI 任务锁不可用。")?;
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         Ok(entries
             .iter()
             .filter(|entry| entry.owner == owner)
@@ -228,7 +237,10 @@ impl PluginCliTasks {
 
     /// 请求停止指定任务并回收进程树。
     pub fn stop(&self, owner: &str, id: &str) -> Result<(), String> {
-        let entries = self.entries.lock().map_err(|_| "CLI 任务锁不可用。")?;
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for entry in entries.iter().filter(|entry| entry.owner == owner) {
             if let Ok(mut view) = entry.view.lock() {
                 if view.id == id {

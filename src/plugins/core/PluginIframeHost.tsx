@@ -35,6 +35,7 @@ export type PluginSandboxHandle = {
     args: Record<string, unknown>
   ) => Promise<{ ok: boolean; content: string }>;
   pushTheme: (theme: { mode: "light" | "dark"; tokens: Record<string, string> }) => void;
+  requestBeforeClose: () => Promise<boolean>;
 };
 
 type PluginIframeHostProps = {
@@ -139,6 +140,14 @@ export function PluginIframeHost({
           },
           "*"
         );
+      },
+      requestBeforeClose: async () => {
+        try {
+          const allowed = await pushToPlugin("lifecycle.beforeClose", {});
+          return allowed !== false;
+        } catch {
+          return true;
+        }
       }
     };
 

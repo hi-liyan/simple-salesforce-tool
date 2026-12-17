@@ -26,7 +26,10 @@ export interface PluginSdkContext {
     onActivate: (handler: () => void) => () => void;
     onDeactivate: (handler: () => void) => () => void;
     onPermissionsChanged: (handler: (grantedPermissions: string[]) => void) => () => void;
-    onBeforeClose: (handler: () => void) => () => void;
+    onBeforeClose: (
+      handler: () => boolean | Promise<boolean> | void | Promise<void>
+    ) => () => void;
+    onClosed: (handler: () => void) => () => void;
   };
 
   storage: {
@@ -103,6 +106,7 @@ export async function initPluginSdk(timeoutMs = 10_000): Promise<PluginSdkContex
   >();
   const eventListeners = new Map<string, Set<(payload: unknown) => void>>();
   const mcpToolHandlers = new Map<string, McpToolHandler>();
+  const beforeCloseHandlers = new Set<() => boolean | Promise<boolean> | void | Promise<void>>();
 
   const callRpc = <T = unknown>(method: string, args: Record<string, unknown> = {}): Promise<T> => {
     const requestId = `sdk-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -196,6 +200,17 @@ export async function initPluginSdk(timeoutMs = 10_000): Promise<PluginSdkContex
             }
           });
           replyPush(true, result);
+          return;
+        }
+        if (data.method === "lifecycle.beforeClose") {
+          for (const handler of Array.from(beforeCloseHandlers)) {
+            const allowed = await handler();
+            if (allowed === false) {
+              replyPush(true, false);
+              return;
+            }
+          }
+          replyPush(true, true);
           return;
         }
         throw new Error(`未知宿主推送方法: ${String(data.method)}`);
@@ -316,6 +331,12 @@ export async function initPluginSdk(timeoutMs = 10_000): Promise<PluginSdkContex
         }
       ),
     onBeforeClose: (handler) => {
+      beforeCloseHandlers.add(handler);
+      return () => {
+        beforeCloseHandlers.delete(handler);
+      };
+    },
+    onClosed: (handler) => {
       let fired = false;
       const invokeOnce = () => {
         if (fired) return;

@@ -282,6 +282,7 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
                 >
                   <PluginHost
                     pluginId={resolvedPluginId}
+                    tabId={parsed.targetId}
                     active={active}
                     launchParams={matchedPluginTab?.launchParams}
                     launchNonce={matchedPluginTab?.launchNonce}

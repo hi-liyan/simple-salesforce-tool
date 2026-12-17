@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { api } from "../../../../api";
+import { requestPluginTabBeforeClose } from "../../../../plugins/core";
 import { usePluginTabsStore } from "../../../../store/usePluginTabsStore";
 import type { QueryPanelActions } from "../types";
 import { buildObjectTabBindingKey } from "../../../../types";
@@ -217,7 +218,11 @@ export function useQueryPanelActions({
           return;
         }
         if (parsed.kind === "plugin") {
-          usePluginTabsStore.getState().closePluginTab(parsed.targetId); // 关闭插件 Tab。
+          void requestPluginTabBeforeClose(parsed.targetId).then((allowed) => {
+            if (allowed) {
+              usePluginTabsStore.getState().closePluginTab(parsed.targetId); // 关闭插件 Tab。
+            }
+          });
           return;
         }
         closeSoqlTab(parsed.targetId); // 关闭控制台 Tab。
@@ -251,7 +256,17 @@ export function useQueryPanelActions({
           });
         }
         if (pluginIds.length > 0) {
-          usePluginTabsStore.getState().closePluginTabsByIds(pluginIds);
+          void (async () => {
+            const allowedIds: string[] = [];
+            for (const id of pluginIds) {
+              if (await requestPluginTabBeforeClose(id)) {
+                allowedIds.push(id);
+              }
+            }
+            if (allowedIds.length > 0) {
+              usePluginTabsStore.getState().closePluginTabsByIds(allowedIds);
+            }
+          })();
         }
       },
       onChangeSource: (sourceId) => void handleSourceChange(sourceId),
