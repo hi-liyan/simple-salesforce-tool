@@ -227,3 +227,13 @@ export function resolveTunnelTabStatus(tasks, getParsed) {
   }
   return { tone: "none", tooltip: "" };
 }
+
+/** 检查当前任务列表中是否已有占用指定本地端口的活跃隧道。 */
+export function findActiveTunnelByPort(tasks, localPort) {
+  return (Array.isArray(tasks) ? tasks : []).find(
+    (row) =>
+      row._meta?.kind === "tunnel" &&
+      row._meta?.localPort === localPort &&
+      ["starting", "running", "stopping"].includes(row.phase)
+  );
+}

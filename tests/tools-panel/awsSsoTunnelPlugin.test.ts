@@ -4,6 +4,7 @@ import {
   MAX_PRESETS,
   buildAwsCliRequest,
   classifyAwsTask,
+  findActiveTunnelByPort,
   normalizePresets,
   parseAwsTaskLines,
   readTarget,
@@ -87,4 +88,7 @@ test("根据隧道状态正确推导 Tab 绿点、黄点与清除状态", () => 
     () => ({})
   );
   assert.equal(stopped.tone, "none");
+
+  assert.ok(findActiveTunnelByPort([{ id: "t1", phase: "running", _meta: { kind: "tunnel", localPort: 3305 } }], 3305));
+  assert.equal(findActiveTunnelByPort([{ id: "t3", phase: "stopped", _meta: { kind: "tunnel", localPort: 3305 } }], 3305), undefined);
 });

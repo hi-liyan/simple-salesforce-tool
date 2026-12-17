@@ -311,7 +311,7 @@ async function main() {
       });
       input.focus();
     });
-    ctx.lifecycle.onBeforeClose(() => clearTimeout(previewTimer));
+    ctx.lifecycle.onClosed(() => clearTimeout(previewTimer));
 
     saved = normalizeState(await ctx.storage.get(STORAGE_KEY));
     if (!edited && !launchedWithParams) applyDraft(saved);

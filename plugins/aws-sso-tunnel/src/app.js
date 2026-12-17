@@ -4,6 +4,7 @@ import {
   STORAGE_KEY,
   buildAwsCliRequest,
   classifyAwsTask,
+  findActiveTunnelByPort,
   normalizePresets,
   parseAwsTaskLines,
   readTarget,
@@ -184,6 +185,13 @@ async function deletePreset(preset) {
 /** 发起通用受控 CLI 任务；宿主负责权限核验与确认框。 */
 async function startTask(spec) {
   if (!cliReady || busy) return;
+  if (spec.kind === "tunnel") {
+    const conflict = findActiveTunnelByPort(tasks, spec.localPort);
+    if (conflict) {
+      notice(`本地端口 ${spec.localPort} 已被当前运行中的隧道占用，请更换端口或先停止原隧道。`, true);
+      return;
+    }
+  }
   busy = true;
   controls();
   try {
@@ -482,7 +490,18 @@ async function main() {
     pollTimer = setInterval(() => {
       if (!document.hidden) void refreshTasks();
     }, 1700);
-    window.addEventListener("pagehide", () => clearInterval(pollTimer), { once: true });
+    ctx.lifecycle.onBeforeClose(async () => {
+      const activeTunnels = tasks.filter(
+        (row) => row._meta?.kind === "tunnel" && ["starting", "running"].includes(row.phase)
+      );
+      if (activeTunnels.length === 0) return true;
+      return ctx.ui.confirm({
+        title: "关闭 AWS 隧道标签页",
+        message: `当前仍有 ${activeTunnels.length} 条数据库转发隧道在运行。关闭标签页后隧道仍会在后台保持连接，确认关闭吗？`,
+        confirmText: "确认关闭"
+      });
+    });
+    ctx.lifecycle.onClosed(() => clearInterval(pollTimer));
   } else {
     byId("pollStatus").textContent = "未授权受控命令行执行 (cli:exec)。";
   }
