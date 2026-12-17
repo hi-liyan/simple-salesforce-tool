@@ -738,6 +738,7 @@ impl MySqlProvider {
             return Ok(QueryResult {
                 total_size: usize::try_from(rows_affected).unwrap_or(0),
                 records: vec![summary],
+                columns: None,
                 column_types: None,
                 result_meta: None,
                 executed_sql: Some(trimmed_query.to_string()),
@@ -776,6 +777,7 @@ impl MySqlProvider {
             .await
             .map_err(|error| AppError::Db(format!("执行 MySQL 查询失败: {error}")))?;
 
+        let columns = extract_mysql_result_columns(&rows);
         let column_types = extract_mysql_result_column_types(&rows, inferred_column_types.as_ref());
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
@@ -805,6 +807,7 @@ impl MySqlProvider {
                 records.len()
             },
             records,
+            columns,
             column_types,
             result_meta: Some(result_meta),
             executed_sql: Some(executed_sql_parts.join(";\n")),
@@ -2241,6 +2244,22 @@ fn push_bind_json_value(builder: &mut QueryBuilder<'_, MySql>, value: &Value) {
     };
 }
 
+/// 从查询结果首行提取各列原始顺序（按数据库返回列序排列，避免 HashMap 序列化打乱顺序）。
+fn extract_mysql_result_columns(rows: &[MySqlRow]) -> Option<Vec<String>> {
+    let first_row = rows.first()?;
+    let columns: Vec<String> = first_row
+        .columns()
+        .iter()
+        .map(|column| column.name().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if columns.is_empty() {
+        None
+    } else {
+        Some(columns)
+    }
+}
+
 /// 从查询结果首行提取各列运行时类型映射（优先保留表元数据中的精确列类型）。
 fn extract_mysql_result_column_types(
     rows: &[MySqlRow],
@@ -3004,6 +3023,7 @@ fn empty_affected_result(rows_affected: u64) -> QueryResult {
     QueryResult {
         total_size: usize::try_from(rows_affected).unwrap_or(0),
         records: vec![summary],
+        columns: None,
         column_types: None,
         result_meta: None,
         executed_sql: None,
@@ -3133,6 +3153,7 @@ where
         return Ok(QueryResult {
             total_size: usize::try_from(rows_affected).unwrap_or(0),
             records: vec![summary],
+            columns: None,
             column_types: None,
             result_meta: None,
             executed_sql: Some(trimmed_query.to_string()),
@@ -3170,6 +3191,7 @@ where
         .await
         .map_err(|error| AppError::Db(format!("执行 MySQL 查询失败: {error}")))?;
 
+    let columns = extract_mysql_result_columns(&rows);
     let column_types = extract_mysql_result_column_types(&rows, inferred_column_types.as_ref());
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
@@ -3198,6 +3220,7 @@ where
             records.len()
         },
         records,
+        columns,
         column_types,
         result_meta: Some(result_meta),
         executed_sql: Some(executed_sql_parts.join(";\n")),

@@ -221,11 +221,19 @@ function isSalesforceChildQueryNode(value: unknown): boolean {
 export function normalizeQueryResult(input: QueryResult): QueryResult {
   const records = Array.isArray(input?.records) ? input.records : [];
   const totalSize = typeof input?.totalSize === "number" ? input.totalSize : records.length;
+  const columns = Array.isArray(input?.columns)
+    ? input.columns.map((item) => String(item || "").trim()).filter(Boolean)
+    : undefined;
   const columnTypes =
     input?.columnTypes && typeof input.columnTypes === "object" && !Array.isArray(input.columnTypes)
       ? input.columnTypes
       : undefined;
-  return columnTypes ? { totalSize, records, columnTypes } : { totalSize, records };
+  return {
+    totalSize,
+    records,
+    ...(columns && columns.length > 0 ? { columns } : {}),
+    ...(columnTypes ? { columnTypes } : {})
+  };
 }
 
 // 日志时间格式化。

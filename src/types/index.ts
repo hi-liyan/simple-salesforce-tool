@@ -120,6 +120,8 @@ export type SavedSqlListParams = {
 export type QueryResult = {
   totalSize: number;
   records: Record<string, unknown>[];
+  // 结果集原始列顺序（按数据库返回列序排列；可选）。
+  columns?: string[];
   // 结果列运行时类型映射（键为列名，值为数据源类型文本；可选）。
   columnTypes?: Record<string, string>;
   // 结果集可编辑性与来源表元信息（可选）。

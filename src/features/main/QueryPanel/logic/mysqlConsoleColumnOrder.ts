@@ -7,6 +7,8 @@ type ResolveMysqlConsoleVisibleColumnsInput = {
   describe: ObjectDescribe | null | undefined;
   // 当前结果集记录：用于兜底补齐解析不到的结果列。
   records: Record<string, unknown>[];
+  // 后端驱动直传的原始结果列顺序（优先于前端 SQL 解析，避免 HashMap 随机序）。
+  resultColumns?: string[];
 };
 
 type ParsedSelectItem =
@@ -25,16 +27,38 @@ type ParsedSelectItem =
       kind: "unknown";
     };
 
-// 控制台 MySQL 结果列顺序解析：`SELECT *` 走表默认顺序，显式字段走 SELECT 顺序。
+// 控制台 MySQL 结果列顺序解析：优先使用后端直传列序，其次按 SELECT / 表结构顺序解析。
 export function resolveMysqlConsoleVisibleColumns({
   queryText,
   describe,
-  records
+  records,
+  resultColumns
 }: ResolveMysqlConsoleVisibleColumnsInput): string[] {
   const hasActualIdField = Boolean(describe?.fields.some((field) => field.name === "Id"));
   const fallbackColumns = collectRecordColumns(records, {
     excludeCompatibilityId: !hasActualIdField
   });
+
+  // 行内注释：后端已返回真实结果列顺序时直接采用，避免受 HashMap 序列化乱序或 SQL 改写前缀影响。
+  if (Array.isArray(resultColumns) && resultColumns.length > 0) {
+    const orderedResultColumns: string[] = [];
+    const seenResultSet = new Set<string>();
+    resultColumns.forEach((columnName) => {
+      const normalizedColumnName = String(columnName || "").trim();
+      if (!normalizedColumnName || seenResultSet.has(normalizedColumnName)) return;
+      seenResultSet.add(normalizedColumnName);
+      orderedResultColumns.push(normalizedColumnName);
+    });
+    fallbackColumns.forEach((columnName) => {
+      if (seenResultSet.has(columnName)) return;
+      seenResultSet.add(columnName);
+      orderedResultColumns.push(columnName);
+    });
+    if (orderedResultColumns.length > 0) {
+      return orderedResultColumns;
+    }
+  }
+
   const parsedItems = parseMysqlSelectItems(queryText);
   if (parsedItems.length === 0) return fallbackColumns;
 
@@ -94,9 +118,56 @@ function collectRecordColumns(
   return columns;
 }
 
+// 提取最后一条有效 SQL 语句（跳过后端拼接的 COUNT(*) 统计前缀语句）并剥离前导注释。
+function extractTargetSelectStatement(queryText: string): string {
+  const statements: string[] = [];
+  let current = "";
+  let depth = 0;
+  let stringQuote: "'" | "\"" | "" = "";
+
+  for (let index = 0; index < queryText.length; index += 1) {
+    const currentChar = queryText[index];
+    const previousChar = index > 0 ? queryText[index - 1] : "";
+    if (stringQuote) {
+      current += currentChar;
+      if (currentChar === stringQuote && previousChar !== "\\") {
+        stringQuote = "";
+      }
+      continue;
+    }
+    if ((currentChar === "'" || currentChar === "\"") && previousChar !== "\\") {
+      stringQuote = currentChar;
+      current += currentChar;
+      continue;
+    }
+    if (currentChar === "(") {
+      depth += 1;
+      current += currentChar;
+      continue;
+    }
+    if (currentChar === ")") {
+      depth = Math.max(0, depth - 1);
+      current += currentChar;
+      continue;
+    }
+    if (currentChar === ";" && depth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = "";
+      continue;
+    }
+    current += currentChar;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  const lastStatement = statements[statements.length - 1] || "";
+  return lastStatement.replace(/^(?:\s*(?:--[^\n]*\n?|\/\*[\s\S]*?\*\/))+/, "").trim();
+}
+
 // 解析主查询级 SELECT 列表：忽略括号中的子查询与字符串字面量。
 function parseMysqlSelectItems(queryText: string): ParsedSelectItem[] {
-  const normalizedQueryText = String(queryText || "").trim();
+  const normalizedQueryText = extractTargetSelectStatement(String(queryText || ""));
   if (!normalizedQueryText) return [];
   const selectIndex = findTopLevelKeywordIndex(normalizedQueryText, "select");
   if (selectIndex !== 0) return [];

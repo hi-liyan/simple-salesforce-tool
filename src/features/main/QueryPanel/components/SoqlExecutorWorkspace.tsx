@@ -416,11 +416,12 @@ export function SoqlExecutorWorkspace({
       return resolveMysqlConsoleVisibleColumns({
         queryText: latestSuccessfulQueryText,
         describe: primaryObjectName ? objectDescribeMap[primaryObjectName] : null,
-        records: gridResult.records
+        records: gridResult.records,
+        resultColumns: gridResult.columns
       });
     }
     return extractVisibleColumns(gridResult.records, false);
-  }, [activeTab, gridResult.records, preserveRawColumns, objectDescribeMap]);
+  }, [activeTab, gridResult.records, gridResult.columns, preserveRawColumns, objectDescribeMap]);
 
   // 当前标签字段元数据映射。
   const fieldMetadataMap = useMemo(() => {

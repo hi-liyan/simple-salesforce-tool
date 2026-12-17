@@ -141,6 +141,7 @@ export function ConsoleDiffBoard({
       const normalizedDisplayResult = normalizeQueryResult({
         totalSize: diff.displayRecords.length,
         records: diff.displayRecords,
+        columns: block.result?.columns,
         columnTypes: block.result?.columnTypes
       });
       const rawVisibleColumns = extractVisibleColumns(normalizedDisplayResult.records, preserveColumnOrder);
@@ -148,7 +149,8 @@ export function ConsoleDiffBoard({
         ? resolveMysqlConsoleVisibleColumns({
             queryText: block.sql,
             describe: primaryObject ? objectDescribeMap[primaryObject] : null,
-            records: normalizedDisplayResult.records
+            records: normalizedDisplayResult.records,
+            resultColumns: normalizedDisplayResult.columns
           })
         : rawVisibleColumns;
       const fieldMetadataMap: Record<string, Record<string, unknown>> = {};

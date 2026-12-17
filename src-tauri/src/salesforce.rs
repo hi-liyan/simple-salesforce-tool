@@ -230,6 +230,7 @@ impl SalesforceClient {
         Ok(QueryResult {
             total_size: body.total_size,
             records: body.records,
+            columns: None,
             column_types: None,
             result_meta: None,
             executed_sql: Some(soql.to_string()),
