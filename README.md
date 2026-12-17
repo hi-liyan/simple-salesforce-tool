@@ -53,7 +53,7 @@
 
 ### 4. 内置终端与 `.sstplugin` 插件体系
 - **集成终端**：基于 `portable-pty` + `xterm.js` 的跨平台内置终端，直接在工作台内运行 CLI 命令。
-- **独立插件工作区（`plugins/`）**：支持安装与开发独立 `.sstplugin` 扩展包。开发者与 AI 请从[外部插件开发规范](docs/plugin-development-guide.md)开始；仓库提供以下插件源码：
+- **独立插件工作区（`plugins/`）**：支持安装与开发独立 `.sstplugin` 扩展包。开发者与 AI 请从[外部插件开发指南](docs/外部插件开发指南.md)开始；仓库提供以下插件源码：
   - `json-formatter`（JSON 格式化）
   - `json-diff` / `text-diff`（结构化与文本对比）
   - `qr-code`（二维码生成）

@@ -1,5 +1,5 @@
 /**
- * 插件规范静态检查脚本（对应 docs/plugin-development-guide.md 与 AGENTS.md 约束）：
+ * 插件规范静态检查脚本（对应 docs/外部插件开发指南.md 与 AGENTS.md 约束）：
  * 1. 校验 plugins/<name>/manifest.json 字段、权限白名单、networkDomains、cliBinaries、mcp 联动规则。
  * 2. 校验插件源码（src/）与产物（dist/）不直连 Tauri IPC、不导入宿主内部模块、不使用 CDN/内联脚本/eval。
  * 3. 校验代码实际调用的敏感 SDK 能力与 manifest.permissions 声明一致。
