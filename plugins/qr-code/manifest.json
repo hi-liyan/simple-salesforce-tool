@@ -1,11 +1,13 @@
 {
-  "id": "com.sst.qr-code",
-  "name": "二维码生成",
-  "version": "1.0.0",
-  "apiVersion": "^1.0.0",
-  "description": "提供文本转二维码、纠错与配色参数配置、图片复制下载及历史记录持久化。",
+  "id": "com.datastudio.qr-code",
+  "name": "二维码与文本编码",
+  "version": "2.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "离线安全的二维码/URL 编解码与历史记录工具。",
+  "author": "DataStudio",
   "category": "dev-tool",
-  "mountTargets": ["workspace-tab", "modal"],
-  "permissions": ["storage", "clipboard", "workspace:read"],
-  "entry": "index.html"
+  "mountTargets": ["workspace-tab"],
+  "allowMultipleTabs": false,
+  "permissions": ["storage", "clipboard:write", "dialog:save"],
+  "entry": "dist/index.html"
 }

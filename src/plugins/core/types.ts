@@ -1,120 +1,193 @@
-import type { ComponentType } from "react";
-import type { LucideIcon } from "lucide-react";
-
-// 插件 UI 挂载位置：支持中央工作区标签、右侧停靠面板与独立弹窗。
-export type PluginMountTarget = "workspace-tab" | "dock-right" | "modal";
+// 插件 UI 挂载位置：支持中央工作区标签、右侧停靠面板、居中弹窗与无头后台执行。
+export type PluginMountTarget = "workspace-tab" | "dock-right" | "modal" | "headless";
 
 // 插件分类标识：用于在插件中心分组展示。
 export type PluginCategory = "dev-tool" | "terminal" | "network" | "database";
 
-// 插件权限声明：用于限制插件可调用的宿主能力。
-export type PluginPermission =
-  | "storage"
-  | "ipc:terminal"
-  | "ipc:lan-receiver"
-  | "workspace:read"
-  | "workspace:write"
-  | "clipboard";
-
 // 插件通知样式。
 export type PluginNoticeTone = "info" | "success" | "warning" | "error";
 
-// 插件隔离持久化存储 API（底层按 pluginId 写入 plugin_kv_store）。
-export interface PluginStorageApi {
-  // 读取键值。
-  get: <T = unknown>(key: string) => Promise<T | null>;
-  // 写入键值。
-  set: <T = unknown>(key: string, value: T) => Promise<void>;
-  // 删除键值。
-  remove: (key: string) => Promise<void>;
-}
+// 标准化插件权限清单（v2.0 分级最小权限模型）。
+export type PluginPermission =
+  | "storage"
+  | "clipboard:read"
+  | "clipboard:write"
+  | "dialog:open"
+  | "dialog:save"
+  | "workspace:read"
+  | "workspace:write"
+  | "network:http"
+  | "network:lan-receiver"
+  | "terminal:send"
+  | "ai:provider";
 
-// 插件 UI 交互 API：统一调用宿主全局通知、确认框与标签操作。
-export interface PluginUiApi {
-  // 展示全局 Toast 通知。
-  notify: (message: string, tone?: PluginNoticeTone) => void;
-  // 在工作区打开指定插件或新建实例。
-  openPlugin: (pluginId: string, params?: Record<string, unknown>) => void;
-  // 关闭当前插件实例（如当前 Tab 或停靠面板）。
-  closeSelf: () => void;
-}
+// 权限风险等级。
+export type PluginPermissionRisk = "low" | "medium" | "high";
 
-// 插件读取与受控写入工作区上下文 API。
-export interface PluginWorkspaceApi {
-  // 获取当前激活数据源摘要信息（只读）。
-  getActiveSourceSummary: () => { id: string; name: string; sourceType: string } | null;
-  // 获取当前编辑器选中的文本。
-  getActiveEditorSelection: () => string;
-  // 向当前激活控制台编辑器插入文本。
-  insertTextToActiveEditor: (text: string) => void;
-}
+// 权限元信息描述（供安装审批弹窗、详情面板与安全校验共用）。
+export const PLUGIN_PERMISSION_META: Record<
+  PluginPermission,
+  { label: string; risk: PluginPermissionRisk; description: string }
+> = {
+  storage: {
+    label: "隔离存储",
+    risk: "low",
+    description: "读写当前插件专属的本地持久化键值数据。"
+  },
+  "clipboard:write": {
+    label: "写入剪贴板",
+    risk: "low",
+    description: "向系统剪贴板写入文本或图片结果。"
+  },
+  "clipboard:read": {
+    label: "读取剪贴板",
+    risk: "medium",
+    description: "读取您系统剪贴板中的文本内容。"
+  },
+  "dialog:open": {
+    label: "打开本地文件",
+    risk: "medium",
+    description: "通过系统文件选择对话框读取您主动选中的文件。"
+  },
+  "dialog:save": {
+    label: "导出保存文件",
+    risk: "low",
+    description: "呼出系统保存文件对话框导出插件生成的内容。"
+  },
+  "workspace:read": {
+    label: "读取工作区上下文",
+    risk: "medium",
+    description: "读取当前激活数据源摘要与查询编辑器选区文本。"
+  },
+  "workspace:write": {
+    label: "写入编辑器",
+    risk: "high",
+    description: "向当前 SQL/SOQL 查询编辑器插入文本内容。"
+  },
+  "network:http": {
+    label: "访问外部网络",
+    risk: "high",
+    description: "解除离线沙箱限制，允许向外部 HTTP/WebSocket 发起请求。"
+  },
+  "network:lan-receiver": {
+    label: "局域网文件接收服务",
+    risk: "high",
+    description: "启停本地局域网 HTTP 文件接收端口并读取接收文件列表。"
+  },
+  "terminal:send": {
+    label: "发送终端命令",
+    risk: "high",
+    description: "向底部集成终端填入或发送命令文本。"
+  },
+  "ai:provider": {
+    label: "AI 能力扩展（MCP）",
+    risk: "medium",
+    description: "向宿主 AI 助手注册工具与上下文资源，供 AI 调用。"
+  }
+};
 
-// 插件受控 IPC 调用 API。
-export interface PluginIpcApi {
-  // 调用后端 Tauri 命令（受插件权限校验保护）。
-  invoke: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
-}
-
-// 插件事件总线 API：用于插件间轻量联动（如命令库 -> 终端执行）。
-export interface PluginEventsApi {
-  // 订阅事件并返回一个取消订阅函数。
-  on: <T = unknown>(eventName: string, handler: (payload: T) => void) => () => void;
-  // 广播事件。
-  emit: <T = unknown>(eventName: string, payload: T) => void;
-}
-
-// 注入给插件的唯一运行时上下文。
-export interface PluginContext {
-  // 当前插件 ID。
-  pluginId: string;
-  // 隔离持久化存储。
-  storage: PluginStorageApi;
-  // 宿主 UI 交互能力。
-  ui: PluginUiApi;
-  // 工作区上下文能力。
-  workspace: PluginWorkspaceApi;
-  // 受控 IPC 通道。
-  ipc: PluginIpcApi;
-  // 插件事件总线。
-  events: PluginEventsApi;
-}
-
-// 插件组件接收的标准 Props。
-export interface PluginComponentProps {
-  // 插件运行时上下文。
-  ctx: PluginContext;
-  // 可选启动参数（如从编辑器选中文本带入格式化插件）。
-  launchParams?: Record<string, unknown>;
-}
-
-// 插件清单：每个内置或第三方插件必须导出的标准元数据契约。
-export interface PluginManifest {
-  // 全局唯一插件 ID（如 "builtin.json-formatter"）。
-  id: string;
-  // 插件显示名称。
+// 插件声明的类 MCP 工具定义。
+export interface PluginMcpToolDecl {
+  // 工具唯一名（仅允许 [a-zA-Z0-9_-]）。
   name: string;
-  // 版本号。
-  version: string;
-  // 简短功能描述。
+  // 工具展示标题。
+  title?: string;
+  // 工具用途描述（供 LLM 理解）。
   description: string;
-  // 插件图标。
-  icon: LucideIcon;
-  // 插件分类。
+  // 是否为只读工具（默认 true）。
+  readOnly?: boolean;
+  // 是否需要用户二次确认后才允许 AI 执行（默认 false）。
+  requiresConfirmation?: boolean;
+  // JSON Schema 参数定义。
+  inputSchema: Record<string, unknown>;
+}
+
+// 插件声明的类 MCP 只读资源定义。
+export interface PluginMcpResourceDecl {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+// 插件类 MCP 能力声明节点。
+export interface PluginMcpManifest {
+  tools?: PluginMcpToolDecl[];
+  resources?: PluginMcpResourceDecl[];
+}
+
+// 外部插件包标准清单（对应 .sstplugin 内的 manifest.json v2.0）。
+export interface ExternalPluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  description: string;
+  author?: string;
   category: PluginCategory;
-  // 允许的挂载位置列表。
   mountTargets: PluginMountTarget[];
-  // 是否允许在中央工作区同时打开多个实例 Tab。
   allowMultipleTabs?: boolean;
-  // 所需宿主权限声明。
-  permissions?: PluginPermission[];
-  // 是否为外部 `.sstplugin` 安装包插件。
-  isExternal?: boolean;
-  // 外部插件启用状态（默认 true）。
-  enabled?: boolean;
-  // 懒加载入口组件。
-  component: () => Promise<{ default: ComponentType<PluginComponentProps> }>;
-  // 插件激活生命周期钩子（可选）。
-  onActivate?: (ctx: PluginContext) => void | Promise<void>;
-  // 插件停用生命周期钩子（可选）。
-  onDeactivate?: (ctx: PluginContext) => void | Promise<void>;
+  permissions: PluginPermission[];
+  networkDomains?: string[];
+  entry: string;
+  icon?: string | null;
+  mcp?: PluginMcpManifest | null;
+}
+
+// 后端 SQLite 返回的已安装外部插件记录。
+export interface InstalledPluginRecord {
+  pluginId: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  description: string;
+  category: string;
+  manifestJson: string;
+  installDir: string;
+  enabled: boolean;
+  grantedPermissions: string;
+  packageSha256: string;
+  installedAt: string;
+  updatedAt: string;
+}
+
+// 预览解析 .sstplugin 插件包返回结果。
+export interface PluginPackageInspection {
+  manifest: ExternalPluginManifest;
+  packageSha256: string;
+  packageSizeBytes: number;
+  isUpgrade: boolean;
+  previousVersion?: string | null;
+  previousGrantedPermissions?: PluginPermission[] | null;
+}
+
+// 前端注册表中的标准外部插件条目。
+export interface RegisteredPlugin {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  description: string;
+  author?: string;
+  category: PluginCategory;
+  mountTargets: PluginMountTarget[];
+  allowMultipleTabs: boolean;
+  declaredPermissions: PluginPermission[];
+  grantedPermissions: PluginPermission[];
+  networkDomains: string[];
+  entryPath: string;
+  enabled: boolean;
+  mcp?: PluginMcpManifest | null;
+}
+
+// 后端暴露的已启用插件 MCP 工具描述。
+export interface RegisteredPluginMcpTool {
+  pluginId: string;
+  pluginName: string;
+  toolName: string;
+  title: string;
+  description: string;
+  readOnly: boolean;
+  requiresConfirmation: boolean;
+  inputSchema: Record<string, unknown>;
 }

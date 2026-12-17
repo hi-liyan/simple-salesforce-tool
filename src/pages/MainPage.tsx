@@ -1,7 +1,7 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
-import { Blocks, Cpu, Trash2, Upload, X } from "lucide-react";
+import { Blocks, Cpu, Puzzle, Trash2, Upload, X } from "lucide-react";
 import { NoticeAlert } from "../components/NoticeAlert";
 import { listDataSourceDrivers, getDataSourceDriver } from "../drivers/registry";
 import { AiAssistantPanel } from "../features/ai/AiAssistantPanel";
@@ -12,12 +12,15 @@ import { useMainPageQueryPanel } from "../features/main/QueryPanel/hooks/useMain
 import { AppShellLayout } from "../layouts/AppShellLayout";
 import { CustomTitleBar } from "../layouts/CustomTitleBar";
 import {
-  createPluginContext,
   getPlugin,
   listPlugins,
   PluginHost,
+  PluginInstallModal,
+  PluginRuntimeProvider,
   registerExternalPluginRecord,
-  unregisterPlugin
+  syncInstalledPluginsToRegistry,
+  unregisterPlugin,
+  type PluginPackageInspection
 } from "../plugins/core";
 import { useAppStore } from "../store/useAppStore";
 import { useSoqlExecutorStore } from "../store/useSoqlExecutorStore";
@@ -87,13 +90,7 @@ const STARTUP_STAGE_MAP = Object.fromEntries(STARTUP_STAGES.map((stage) => [stag
 // 启动协调器：跨 StrictMode 双挂载共享一次性启动任务与阶段进度。
 const mainPageStartupCoordinator = createStartupCoordinator<StartupStage>(STARTUP_STAGE_MAP.rehydrate);
 
-// 懒加载工具页：避免首屏加载 JSON 工具相关编辑器与树组件。
-const LazyToolsPanel = lazy(async () => {
-  const module = await import("../features/main/ToolsPanel");
-  return {
-    default: module.ToolsPanel
-  };
-});
+// 页面模块迁移完成后，主工作区视图直接复用 QueryPanel 与插件中心。
 
 // 工作区懒加载占位：用于展示面板代码分片加载中的状态。
 function WorkspaceLoadingFallback({ title }: { title: string }) {
@@ -153,18 +150,19 @@ export function MainPage() {
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false);
   // 插件列表刷新版本号：安装/启停/卸载外部插件后触发重渲染。
   const [pluginRegistryTick, setPluginRegistryTick] = useState(0);
+  // 弹窗模式打开的插件 ID。
+  const [modalPluginId, setModalPluginId] = useState<string | null>(null);
   // 待审批安装的 `.sstplugin` 预览包信息。
   const [pendingPluginInstall, setPendingPluginInstall] = useState<{
     bytes: number[];
-    inspection: Awaited<ReturnType<typeof api.inspectPluginPackageBytes>>;
+    inspection: PluginPackageInspection;
   } | null>(null);
+  const [pluginInstalling, setPluginInstalling] = useState(false);
   // 外部插件包操作中的错误或状态提示。
   const [pluginInstallError, setPluginInstallError] = useState("");
   const pluginFileInputRef = useRef<HTMLInputElement | null>(null);
   // 驱动管理弹窗开关。
   const [driverManagerOpen, setDriverManagerOpen] = useState(false);
-  // 当前打开的工作区插件 ID（当 viewMode === "tools" 且通过插件中心打开指定插件时使用）。
-  const [activeWorkspacePluginId, setActiveWorkspacePluginId] = useState<string | null>(null);
   const aiDockOpen = useAiStore((state) => state.dockOpen);
   const aiDockMaximized = useAiStore((state) => state.dockMaximized);
   const aiDockWidth = useAiStore((state) => state.dockWidth);
@@ -236,7 +234,7 @@ export function MainPage() {
         void api
           .listInstalledPlugins()
           .then((records) => {
-            records.forEach((record) => registerExternalPluginRecord(record));
+            syncInstalledPluginsToRegistry(records);
             setPluginRegistryTick((n) => n + 1);
           })
           .catch(() => {
@@ -428,76 +426,24 @@ export function MainPage() {
     }
   }
 
-  // 打开指定插件：停靠类插件挂载到右侧浮岛，工作区插件以 Tab 形式与数据查询 Tab 平级打开。
+  // 打开指定外部插件：按 mountTargets 路由至独立弹窗、右侧停靠浮岛或工作区平级 Tab。
   function handleLaunchPlugin(pluginId: string) {
     const manifest = getPlugin(pluginId);
-    if (!manifest) return;
+    if (!manifest || !manifest.enabled) return;
     setPluginCenterOpen(false);
-    if (pluginId === "builtin.terminal-workspace") {
-      setBottomConsoleOpen(true);
+    if (manifest.mountTargets.includes("modal") && !manifest.mountTargets.includes("workspace-tab")) {
+      setModalPluginId(pluginId);
       return;
     }
     if (manifest.mountTargets.includes("dock-right") && !manifest.mountTargets.includes("workspace-tab")) {
       setRightDockPluginId(pluginId);
       return;
     }
-    usePluginTabsStore.getState().openPluginTab(pluginId, manifest.name);
+    usePluginTabsStore
+      .getState()
+      .openPluginTab(pluginId, manifest.name, manifest.allowMultipleTabs);
     queryPanelActions.onSetViewMode("query");
   }
-
-  // 为右侧停靠插件或工作区插件构建隔离上下文。
-  const dockPluginContext = useMemo(() => {
-    if (!rightDockPluginId) return null;
-    return createPluginContext({
-      pluginId: rightDockPluginId,
-      onNotify: (message, tone) =>
-        showWorkspaceNotice({
-          type: tone === "error" ? "error" : "success",
-          message
-        }),
-      onOpenPlugin: (targetId) => handleLaunchPlugin(targetId),
-      onCloseSelf: () => setRightDockPluginId(null),
-      getActiveSourceSummary: () =>
-        queryPanelViewState.selectedSourceId
-          ? {
-              id: queryPanelViewState.selectedSourceId,
-              name:
-                queryPanelViewState.sources.find((s) => s.id === queryPanelViewState.selectedSourceId)?.name || "",
-              sourceType: queryPanelViewState.selectedSourceType
-            }
-          : null,
-      getActiveEditorSelection: () => "",
-      insertTextToActiveEditor: () => {}
-    });
-  }, [rightDockPluginId, queryPanelViewState.selectedSourceId, queryPanelViewState.selectedSourceType, queryPanelViewState.sources]);
-
-  const workspacePluginContext = useMemo(() => {
-    if (!activeWorkspacePluginId) return null;
-    return createPluginContext({
-      pluginId: activeWorkspacePluginId,
-      onNotify: (message, tone) =>
-        showWorkspaceNotice({
-          type: tone === "error" ? "error" : "success",
-          message
-        }),
-      onOpenPlugin: (targetId) => handleLaunchPlugin(targetId),
-      onCloseSelf: () => {
-        setActiveWorkspacePluginId(null);
-        queryPanelActions.onSetViewMode("query");
-      },
-      getActiveSourceSummary: () =>
-        queryPanelViewState.selectedSourceId
-          ? {
-              id: queryPanelViewState.selectedSourceId,
-              name:
-                queryPanelViewState.sources.find((s) => s.id === queryPanelViewState.selectedSourceId)?.name || "",
-              sourceType: queryPanelViewState.selectedSourceType
-            }
-          : null,
-      getActiveEditorSelection: () => "",
-      insertTextToActiveEditor: () => {}
-    });
-  }, [activeWorkspacePluginId, queryPanelViewState.selectedSourceId, queryPanelViewState.selectedSourceType, queryPanelViewState.sources]);
 
   const registeredPlugins = useMemo(() => listPlugins(), [pluginCenterOpen, pluginRegistryTick]);
   const registeredDrivers = useMemo(() => listDataSourceDrivers(), []);
@@ -626,7 +572,27 @@ export function MainPage() {
   ]);
 
   return (
-    <AppShellLayout
+    <PluginRuntimeProvider
+      onNotify={(message, tone) =>
+        showWorkspaceNotice({
+          type: tone === "error" ? "error" : "success",
+          message
+        })
+      }
+      onOpenPlugin={(targetId) => handleLaunchPlugin(targetId)}
+      getActiveSourceSummary={() =>
+        queryPanelViewState.selectedSourceId
+          ? {
+              id: queryPanelViewState.selectedSourceId,
+              name:
+                queryPanelViewState.sources.find((s) => s.id === queryPanelViewState.selectedSourceId)
+                  ?.name || "",
+              sourceType: queryPanelViewState.selectedSourceType
+            }
+          : null
+      }
+    >
+      <AppShellLayout
       titleBar={
         <CustomTitleBar
           aiDockOpen={aiDockOpen}
@@ -787,7 +753,9 @@ export function MainPage() {
                         try {
                           const buffer = await file.arrayBuffer();
                           const bytes = Array.from(new Uint8Array(buffer));
-                          const inspection = await api.inspectPluginPackageBytes(bytes);
+                          const inspection = (await api.inspectPluginPackageBytes(
+                            bytes
+                          )) as PluginPackageInspection;
                           setPendingPluginInstall({ bytes, inspection });
                         } catch (error) {
                           setPluginInstallError(String(error));
@@ -823,49 +791,27 @@ export function MainPage() {
                 )}
 
                 {pendingPluginInstall && (
-                  <div className="mb-3 rounded-xl border border-primary/40 bg-primary/5 p-3 text-[12px]">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">
-                        确认{pendingPluginInstall.inspection.isUpgrade ? "升级" : "安装"}插件：
-                        {pendingPluginInstall.inspection.manifest.name} (v
-                        {pendingPluginInstall.inspection.manifest.version})
-                      </span>
-                      <span className="font-mono text-[11px] text-neutral/70">
-                        {pendingPluginInstall.inspection.manifest.id}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-neutral/75">
-                      申请权限：
-                      {pendingPluginInstall.inspection.manifest.permissions.length > 0
-                        ? pendingPluginInstall.inspection.manifest.permissions.join(", ")
-                        : "无特殊权限"}
-                    </p>
-                    <div className="mt-2.5 flex justify-end gap-2">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => setPendingPluginInstall(null)}
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-xs"
-                        onClick={async () => {
-                          try {
-                            const installed = await api.installPluginPackageBytes(pendingPluginInstall.bytes);
-                            registerExternalPluginRecord(installed);
-                            setPendingPluginInstall(null);
-                            setPluginRegistryTick((n) => n + 1);
-                          } catch (error) {
-                            setPluginInstallError(String(error));
-                          }
-                        }}
-                      >
-                        授权并安装
-                      </button>
-                    </div>
-                  </div>
+                  <PluginInstallModal
+                    inspection={pendingPluginInstall.inspection}
+                    installing={pluginInstalling}
+                    onCancel={() => setPendingPluginInstall(null)}
+                    onConfirm={async (approvedPermissions) => {
+                      setPluginInstalling(true);
+                      try {
+                        const installed = await api.installPluginPackageBytes(
+                          pendingPluginInstall.bytes,
+                          approvedPermissions
+                        );
+                        registerExternalPluginRecord(installed);
+                        setPendingPluginInstall(null);
+                        setPluginRegistryTick((n) => n + 1);
+                      } catch (error) {
+                        setPluginInstallError(String(error));
+                      } finally {
+                        setPluginInstalling(false);
+                      }
+                    }}
+                  />
                 )}
 
                 <div className="grid max-h-[60vh] grid-cols-2 gap-2.5 overflow-auto pr-0.5">
@@ -875,8 +821,7 @@ export function MainPage() {
                     </div>
                   )}
                   {registeredPlugins.map((plugin) => {
-                    const Icon = plugin.icon;
-                    const isDisabled = plugin.isExternal && plugin.enabled === false;
+                    const isDisabled = plugin.enabled === false;
                     return (
                       <div
                         key={plugin.id}
@@ -889,7 +834,7 @@ export function MainPage() {
                           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                         >
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <Icon size={16} />
+                            <Puzzle size={16} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
@@ -901,36 +846,33 @@ export function MainPage() {
                             <p className="mt-1 line-clamp-2 text-[11px] text-neutral/70">{plugin.description}</p>
                           </div>
                         </button>
-                        {plugin.isExternal && (
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            <input
-                              type="checkbox"
-                              className="toggle toggle-xs toggle-primary"
-                              checked={!isDisabled}
-                              title={isDisabled ? "启用插件" : "禁用插件"}
-                              onChange={async () => {
-                                const nextEnabled = Boolean(isDisabled);
-                                await api.setInstalledPluginEnabled(plugin.id, nextEnabled);
-                                const records = await api.listInstalledPlugins();
-                                const target = records.find((r) => r.pluginId === plugin.id);
-                                if (target) registerExternalPluginRecord(target);
-                                setPluginRegistryTick((n) => n + 1);
-                              }}
-                            />
-                            <button
-                              type="button"
-                              title="卸载插件"
-                              className="btn btn-ghost btn-xs px-1 text-error"
-                              onClick={async () => {
-                                await api.uninstallPlugin(plugin.id);
-                                unregisterPlugin(plugin.id);
-                                setPluginRegistryTick((n) => n + 1);
-                              }}
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        )}
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <input
+                            type="checkbox"
+                            className="toggle toggle-xs toggle-primary"
+                            checked={!isDisabled}
+                            title={isDisabled ? "启用插件" : "禁用插件"}
+                            onChange={async () => {
+                              const nextEnabled = Boolean(isDisabled);
+                              await api.setInstalledPluginEnabled(plugin.id, nextEnabled);
+                              const records = await api.listInstalledPlugins();
+                              syncInstalledPluginsToRegistry(records);
+                              setPluginRegistryTick((n) => n + 1);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            title="卸载插件"
+                            className="btn btn-ghost btn-xs px-1 text-error"
+                            onClick={async () => {
+                              await api.uninstallPlugin(plugin.id, false);
+                              unregisterPlugin(plugin.id);
+                              setPluginRegistryTick((n) => n + 1);
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1088,18 +1030,6 @@ export function MainPage() {
               </div>
             )}
 
-            {/* 工具/插件视图：优先渲染已选工作区插件，否则渲染传统工具面板。 */}
-            {viewMode === "tools" && (
-              <div className="absolute inset-0 z-10 h-full w-full">
-                {activeWorkspacePluginId && workspacePluginContext ? (
-                  <PluginHost pluginId={activeWorkspacePluginId} ctx={workspacePluginContext} />
-                ) : (
-                  <Suspense fallback={<WorkspaceLoadingFallback title="正在加载工具面板" />}>
-                    <LazyToolsPanel />
-                  </Suspense>
-                )}
-              </div>
-            )}
           </div>
 
           {/* VSCode 风格底部集成终端抽屉：支持 Ctrl + ` 呼出/收起，隐藏时 PTY 进程持续保活。 */}
@@ -1158,8 +1088,8 @@ export function MainPage() {
           </div>
         )}
 
-        {/* 右侧停靠插件浮岛（如命令库 / 局域网文件接收）。 */}
-        {!aiDockOpen && rightDockPluginId && dockPluginContext && (
+        {/* 右侧停靠插件浮岛。 */}
+        {!aiDockOpen && rightDockPluginId && (
           <aside className="flex h-full w-[320px] shrink-0 flex-col overflow-hidden rounded-xl border border-base-300/80 bg-base-100 shadow-2xs">
             <div className="flex h-9 shrink-0 items-center justify-between border-b border-base-300/70 px-3 text-[12px]">
               <span className="font-semibold">{getPlugin(rightDockPluginId)?.name || "插件面板"}</span>
@@ -1172,12 +1102,34 @@ export function MainPage() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
-              <PluginHost pluginId={rightDockPluginId} ctx={dockPluginContext} />
+              <PluginHost pluginId={rightDockPluginId} onCloseSelf={() => setRightDockPluginId(null)} />
             </div>
           </aside>
         )}
+
+        {/* 独立弹窗模式插件容器 */}
+        {modalPluginId && (
+          <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/35 p-6 backdrop-blur-[1px]">
+            <div className="flex h-[78vh] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-2xl">
+              <div className="flex h-10 shrink-0 items-center justify-between border-b border-base-300/70 px-4 text-[13px]">
+                <span className="font-semibold">{getPlugin(modalPluginId)?.name || "插件"}</span>
+                <button
+                  type="button"
+                  onClick={() => setModalPluginId(null)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral/70 hover:bg-base-200"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <PluginHost pluginId={modalPluginId} onCloseSelf={() => setModalPluginId(null)} />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AppShellLayout>
+    </PluginRuntimeProvider>
   );
 }
 

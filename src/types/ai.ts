@@ -51,6 +51,14 @@ export type AgentEvent =
   | { sessionId: string; type: "tool_call_start"; tool_call_id: string; tool_name: string; args: unknown }
   | { sessionId: string; type: "tool_call_end"; tool_call_id: string; tool_name: string; result: string; is_error: boolean }
   | { sessionId: string; type: "write_sql_confirmation_required"; sql: string; reason: string }
+  | {
+      sessionId: string;
+      type: "plugin_tool_confirmation_required";
+      plugin_id: string;
+      plugin_name: string;
+      tool_name: string;
+      reason: string;
+    }
   | { sessionId: string; type: "production_write_blocked"; sql: string; reason: string }
   | { sessionId: string; type: "context_compacted"; removed_count: number; remaining_count: number }
   | { sessionId: string; type: "agent_end"; input_tokens: number; output_tokens: number }
@@ -140,6 +148,7 @@ export type AiAgentStreamRequest = {
   customInstructions: string;
   confirmedWriteSql?: string | null;
   confirmedSourceId?: string | null;
+  confirmedPluginTools?: string[];
   maxTurns?: number;
 };
 

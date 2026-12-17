@@ -75,29 +75,34 @@ fn main() {
                 .map(|value| value.into_owned())
                 .unwrap_or_else(|_| raw_asset_path.to_string());
 
-            let result = (|| -> Result<(Vec<u8>, String), String> {
-                let state = app
-                    .try_state::<AppState>()
-                    .ok_or_else(|| "应用状态尚未初始化".to_string())?;
-                let data_dir = ensure_data_dir(app)?;
-                let service = services::plugin_package_service::PluginPackageService::new(
-                    &state.storage,
-                    data_dir.join("plugins"),
-                );
-                service
-                    .read_plugin_asset(&decoded_plugin_id, &decoded_asset_path)
-                    .map_err(|e| e.to_string())
-            })();
+            let result =
+                (|| -> Result<services::plugin_package_service::PluginAssetResponse, String> {
+                    let state = app
+                        .try_state::<AppState>()
+                        .ok_or_else(|| "应用状态尚未初始化".to_string())?;
+                    let data_dir = ensure_data_dir(app)?;
+                    let service = services::plugin_package_service::PluginPackageService::new(
+                        &state.storage,
+                        data_dir.join("plugins"),
+                    );
+                    service
+                        .read_plugin_asset_with_policy(&decoded_plugin_id, &decoded_asset_path)
+                        .map_err(|e| e.to_string())
+                })();
 
             match result {
-                Ok((bytes, mime)) => tauri::http::Response::builder()
+                Ok(asset) => tauri::http::Response::builder()
                     .status(200)
-                    .header("Content-Type", mime)
-                    .body(bytes)
+                    .header("Content-Type", asset.mime)
+                    .header("Content-Security-Policy", asset.csp)
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Referrer-Policy", "no-referrer")
+                    .body(asset.bytes)
                     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
                 Err(err) => tauri::http::Response::builder()
                     .status(404)
                     .header("Content-Type", "text/plain; charset=utf-8")
+                    .header("X-Content-Type-Options", "nosniff")
                     .body(err.into_bytes())
                     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
             }
@@ -131,6 +136,7 @@ fn main() {
                 backup_cancels: Mutex::new(HashMap::new()),
                 terminal_sessions: Mutex::new(HashMap::new()),
                 lan_file_receiver: Mutex::new(None),
+                plugin_tool_waiters: Mutex::new(HashMap::new()),
             });
 
             Ok(())
@@ -255,6 +261,9 @@ fn main() {
             commands::install_plugin_package_bytes,
             commands::install_plugin_package,
             commands::list_installed_plugins,
+            commands::list_plugin_mcp_tools,
+            commands::renew_plugin_tool_timeout,
+            commands::submit_plugin_tool_result,
             commands::set_installed_plugin_enabled,
             commands::uninstall_plugin,
             commands::list_driver_capabilities,

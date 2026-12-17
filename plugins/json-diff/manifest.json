@@ -1,11 +1,32 @@
 {
-  "id": "com.sst.json-diff",
+  "id": "com.datastudio.json-diff",
   "name": "JSON Diff",
-  "version": "1.0.0",
-  "apiVersion": "^1.0.0",
-  "description": "提供 JSON 键排序语义规范化与双栏行级差异高亮对比。",
+  "version": "2.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "结构化对比两段 JSON 的字段新增、删除与变更差异，并向 AI 提供结构对比工具。",
+  "author": "DataStudio",
   "category": "dev-tool",
   "mountTargets": ["workspace-tab"],
-  "permissions": ["storage"],
-  "entry": "index.html"
+  "allowMultipleTabs": true,
+  "permissions": ["storage", "ai:provider"],
+  "entry": "dist/index.html",
+  "mcp": {
+    "tools": [
+      {
+        "name": "diff_json",
+        "title": "对比两段 JSON 结构差异",
+        "description": "对比 leftJson 与 rightJson 的结构差异，返回新增、删除与修改的字段路径列表。",
+        "readOnly": true,
+        "requiresConfirmation": false,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "leftJson": { "type": "string", "description": "基准 JSON 字符串" },
+            "rightJson": { "type": "string", "description": "目标 JSON 字符串" }
+          },
+          "required": ["leftJson", "rightJson"]
+        }
+      }
+    ]
+  }
 }

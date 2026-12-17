@@ -113,6 +113,13 @@ pub enum AgentEvent {
     },
     /// 非生产写操作或高危 SQL 需要前端二次确认。
     WriteSqlConfirmationRequired { sql: String, reason: String },
+    /// 外部插件 MCP 工具声明需要二次确认。
+    PluginToolConfirmationRequired {
+        plugin_id: String,
+        plugin_name: String,
+        tool_name: String,
+        reason: String,
+    },
     /// 生产环境或只读数据源写操作被安全网关硬拦截。
     ProductionWriteBlocked { sql: String, reason: String },
     /// 历史上下文触发自动压缩。
@@ -188,6 +195,9 @@ pub struct AiAgentStreamRequest {
     /// 确认时绑定的目标数据源 ID 快照，防止切换数据源后越权执行。
     #[serde(default)]
     pub confirmed_source_id: Option<String>,
+    /// 用户已在前端确认允许执行的外部插件工具键列表（格式：`<pluginId>::<toolName>`）。
+    #[serde(default)]
+    pub confirmed_plugin_tools: Vec<String>,
     /// 最大 Agent 循环轮数（默认 20，限制在 5..=40）。
     #[serde(default)]
     pub max_turns: Option<usize>,

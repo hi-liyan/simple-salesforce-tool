@@ -5,6 +5,9 @@ use crate::ai::events::{
     AgentChatMessage, AgentEvent, AiAgentEventPayload, AiAgentStreamRequest, AiAssistantMode,
     ToolCall, ToolDefinition, ToolResult,
 };
+use crate::ai::plugin_mcp::{
+    build_plugin_mcp_tools, format_plugin_tool_confirm_key, invoke_plugin_mcp_tool,
+};
 use crate::ai::provider::{register_stream, stream_model_turn, unregister_stream};
 use crate::ai::tools::{
     build_tools_for_mode, check_tool_write_gate, execute_agent_tool, AgentToolContext,
@@ -242,7 +245,15 @@ async fn run_agent_stream_inner(
         &request.custom_instructions,
     );
 
-    let tools: Vec<ToolDefinition> = build_tools_for_mode(request.mode, &capabilities);
+    let mut tools: Vec<ToolDefinition> = build_tools_for_mode(request.mode, &capabilities);
+    // 注入已启用且授权 ai:provider 的外部插件 MCP 工具。
+    let (plugin_tools, plugin_routes) = build_plugin_mcp_tools(app, &state.storage);
+    tools.extend(plugin_tools);
+    let confirmed_plugin_set: std::collections::HashSet<&str> = request
+        .confirmed_plugin_tools
+        .iter()
+        .map(String::as_str)
+        .collect();
     let tool_ctx = AgentToolContext {
         storage: &state.storage,
         driver_registry: &state.driver_registry,
@@ -312,8 +323,41 @@ async fn run_agent_stream_inner(
             break;
         }
 
-        // 先检查是否包含被拦截或需要二次确认的写操作工具。
+        // 先检查是否包含被拦截或需要二次确认的写操作工具或高危插件 MCP 工具。
         for call in &turn_output.tool_calls {
+            if let Some(route) = plugin_routes.get(call.name.as_str()) {
+                let confirm_key =
+                    format_plugin_tool_confirm_key(&route.plugin_id, &route.tool_name);
+                if route.requires_confirmation
+                    && !confirmed_plugin_set.contains(confirm_key.as_str())
+                {
+                    emit_agent_event(
+                        app,
+                        &request.session_id,
+                        AgentEvent::PluginToolConfirmationRequired {
+                            plugin_id: route.plugin_id.clone(),
+                            plugin_name: route.plugin_name.clone(),
+                            tool_name: route.tool_name.clone(),
+                            reason: format!(
+                                "插件「{}」的工具「{}」声明了需要人工确认后才可执行。",
+                                route.plugin_name, route.tool_name
+                            ),
+                        },
+                    );
+                    emit_agent_event(app, &request.session_id, AgentEvent::TurnEnd { turn });
+                    emit_agent_event(
+                        app,
+                        &request.session_id,
+                        AgentEvent::AgentEnd {
+                            input_tokens: total_input_tokens,
+                            output_tokens: total_output_tokens,
+                        },
+                    );
+                    return Ok(());
+                }
+                continue;
+            }
+
             match check_tool_write_gate(&tool_ctx, call) {
                 WriteGateCheck::Allowed => {}
                 WriteGateCheck::Blocked { sql, reason } => {
@@ -391,9 +435,19 @@ async fn run_agent_stream_inner(
         let mut ordered_results: Vec<Option<ToolResult>> = vec![None; turn_output.tool_calls.len()];
 
         if !parallel_calls.is_empty() {
-            let futs = parallel_calls
-                .iter()
-                .map(|(_, call)| execute_agent_tool(&tool_ctx, call));
+            let futs = parallel_calls.iter().map(|(_, call)| {
+                let call_ref = *call;
+                let plugin_route = plugin_routes.get(call_ref.name.as_str());
+                let tool_ctx_ref = &tool_ctx;
+                let session_id = request.session_id.as_str();
+                async move {
+                    if let Some(route) = plugin_route {
+                        invoke_plugin_mcp_tool(app, state, session_id, route, call_ref).await
+                    } else {
+                        execute_agent_tool(tool_ctx_ref, call_ref).await
+                    }
+                }
+            });
             let res_list = join_all(futs).await;
             for ((idx, _), result) in parallel_calls.into_iter().zip(res_list.into_iter()) {
                 ordered_results[idx] = Some(result);
@@ -401,7 +455,11 @@ async fn run_agent_stream_inner(
         }
 
         for (idx, call) in sequential_calls {
-            let result = execute_agent_tool(&tool_ctx, call).await;
+            let result = if let Some(route) = plugin_routes.get(call.name.as_str()) {
+                invoke_plugin_mcp_tool(app, state, &request.session_id, route, call).await
+            } else {
+                execute_agent_tool(&tool_ctx, call).await
+            };
             ordered_results[idx] = Some(result);
         }
 

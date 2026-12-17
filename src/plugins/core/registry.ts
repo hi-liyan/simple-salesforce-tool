@@ -1,101 +1,87 @@
-import { createElement } from "react";
-import { Puzzle } from "lucide-react";
-import { PluginIframeHost } from "./PluginIframeHost.tsx";
-import type { PluginCategory, PluginManifest, PluginMountTarget, PluginPermission } from "./types.ts";
+import type {
+  ExternalPluginManifest,
+  InstalledPluginRecord,
+  PluginCategory,
+  PluginMountTarget,
+  PluginPermission,
+  RegisteredPlugin
+} from "./types.ts";
 
-// 全局插件注册表：按 pluginId 存储已注册的插件清单。
-const pluginRegistry = new Map<string, PluginManifest>();
+// 全局插件注册表：按 pluginId 存储已安装的外部插件元信息。
+const pluginRegistry = new Map<string, RegisteredPlugin>();
 
-// 注册插件（幂等覆盖，便于开发环境 HMR）。
-export function registerPlugin(manifest: PluginManifest): void {
-  pluginRegistry.set(manifest.id, manifest);
-}
-
-// 批量注册插件。
-export function registerPlugins(manifests: PluginManifest[]): void {
-  manifests.forEach((manifest) => {
-    registerPlugin(manifest);
-  });
-}
-
-// 注销指定插件（用于外部插件卸载）。
-export function unregisterPlugin(pluginId: string): void {
-  pluginRegistry.delete(pluginId);
-}
-
-// 将后端已安装的 `.sstplugin` 记录注册为前端沙箱插件。
-export function registerExternalPluginRecord(record: {
-  pluginId: string;
-  name: string;
-  version: string;
-  description: string;
-  category: string;
-  manifestJson: string;
-  enabled: boolean;
-  grantedPermissions: string;
-}): void {
-  let parsedManifest: {
-    mountTargets?: PluginMountTarget[];
-    permissions?: PluginPermission[];
-    entry?: string;
-  } = {};
+// 注册或更新一个外部插件条目。
+export function registerExternalPluginRecord(record: InstalledPluginRecord): RegisteredPlugin {
+  let parsedManifest: Partial<ExternalPluginManifest> = {};
   try {
-    parsedManifest = JSON.parse(record.manifestJson || "{}") as typeof parsedManifest;
+    parsedManifest = JSON.parse(record.manifestJson || "{}") as Partial<ExternalPluginManifest>;
   } catch {
     parsedManifest = {};
   }
-  let permissions: PluginPermission[] = [];
+
+  let grantedPermissions: PluginPermission[] = [];
   try {
-    permissions = JSON.parse(record.grantedPermissions || "[]") as PluginPermission[];
+    grantedPermissions = JSON.parse(record.grantedPermissions || "[]") as PluginPermission[];
   } catch {
-    permissions = parsedManifest.permissions || [];
+    grantedPermissions = parsedManifest.permissions || [];
   }
-  const entryPath = parsedManifest.entry || "dist/index.html";
+
   const mountTargets: PluginMountTarget[] =
     Array.isArray(parsedManifest.mountTargets) && parsedManifest.mountTargets.length > 0
       ? parsedManifest.mountTargets
       : ["workspace-tab"];
 
-  registerPlugin({
+  const registered: RegisteredPlugin = {
     id: record.pluginId,
     name: record.name,
     version: record.version,
+    apiVersion: record.apiVersion || "^2.0.0",
     description: record.description,
-    icon: Puzzle,
+    author: parsedManifest.author,
     category: (record.category as PluginCategory) || "dev-tool",
     mountTargets,
-    permissions,
-    isExternal: true,
+    allowMultipleTabs: Boolean(parsedManifest.allowMultipleTabs),
+    declaredPermissions: Array.isArray(parsedManifest.permissions) ? parsedManifest.permissions : [],
+    grantedPermissions,
+    networkDomains: Array.isArray(parsedManifest.networkDomains) ? parsedManifest.networkDomains : [],
+    entryPath: parsedManifest.entry || "dist/index.html",
     enabled: record.enabled,
-    component: async () => ({
-      default: ({ ctx, launchParams }) =>
-        createElement(PluginIframeHost, {
-          pluginId: record.pluginId,
-          entryPath,
-          grantedPermissions: permissions,
-          ctx,
-          launchParams
-        })
-    })
+    mcp: parsedManifest.mcp || null
+  };
+
+  pluginRegistry.set(record.pluginId, registered);
+  return registered;
+}
+
+// 批量同步后端已安装插件列表至前端注册表。
+export function syncInstalledPluginsToRegistry(records: InstalledPluginRecord[]): void {
+  pluginRegistry.clear();
+  records.forEach((record) => {
+    registerExternalPluginRecord(record);
   });
 }
 
-// 根据 ID 获取插件清单。
-export function getPlugin(pluginId: string): PluginManifest | undefined {
+// 注销指定插件（用于卸载后清理）。
+export function unregisterPlugin(pluginId: string): void {
+  pluginRegistry.delete(pluginId);
+}
+
+// 根据 ID 获取插件信息。
+export function getPlugin(pluginId: string): RegisteredPlugin | undefined {
   return pluginRegistry.get(pluginId);
 }
 
 // 列出全部已注册插件。
-export function listPlugins(): PluginManifest[] {
+export function listPlugins(): RegisteredPlugin[] {
   return Array.from(pluginRegistry.values());
 }
 
-// 按挂载位置过滤插件列表。
-export function listPluginsByMountTarget(target: PluginMountTarget): PluginManifest[] {
-  return listPlugins().filter((plugin) => plugin.mountTargets.includes(target));
+// 按挂载位置过滤插件列表（仅返回已启用插件）。
+export function listPluginsByMountTarget(target: PluginMountTarget): RegisteredPlugin[] {
+  return listPlugins().filter((plugin) => plugin.enabled && plugin.mountTargets.includes(target));
 }
 
 // 按分类过滤插件列表。
-export function listPluginsByCategory(category: PluginCategory): PluginManifest[] {
+export function listPluginsByCategory(category: PluginCategory): RegisteredPlugin[] {
   return listPlugins().filter((plugin) => plugin.category === category);
 }

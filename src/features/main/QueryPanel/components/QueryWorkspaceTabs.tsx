@@ -2,7 +2,7 @@ import { ChevronRight, GitCompareArrows, Plus, Puzzle, Table2, TerminalSquare } 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ReusableTabs } from "../../../../components/tabs/ReusableTabs";
-import { listPlugins, type PluginManifest } from "../../../../plugins/core";
+import { listPlugins, type RegisteredPlugin } from "../../../../plugins/core";
 import { buildWorkspaceTabSurfaceStyles } from "../logic/workspaceTabVisuals.ts";
 import { QueryWorkspaceTabItem } from "../types";
 
@@ -48,7 +48,7 @@ export function QueryWorkspaceTabs({
   // 当前鼠标是否悬停在“插件 >”菜单项上，以及二级菜单坐标。
   const [pluginSubmenuPosition, setPluginSubmenuPosition] = useState<{ left: number; top: number } | null>(null);
   // 当前已启用的插件清单列表：每次打开菜单时实时读取注册表。
-  const [enabledPlugins, setEnabledPlugins] = useState<PluginManifest[]>([]);
+  const [enabledPlugins, setEnabledPlugins] = useState<RegisteredPlugin[]>([]);
 
   // 关闭整个 + 下拉菜单与二级子菜单。
   function closeMenu() {

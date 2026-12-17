@@ -220,16 +220,22 @@ pub fn set_installed_plugin_enabled(
     Ok(())
 }
 
-/// 卸载并清理外部插件及其持久化 KV 数据。
-pub fn delete_installed_plugin(tx: &Transaction<'_>, plugin_id: &str) -> Result<(), AppError> {
+/// 卸载并清理外部插件；当 `keep_data` 为 `false` 时同步清理隔离 KV 数据。
+pub fn delete_installed_plugin(
+    tx: &Transaction<'_>,
+    plugin_id: &str,
+    keep_data: bool,
+) -> Result<(), AppError> {
     tx.execute(
         "DELETE FROM installed_plugins WHERE plugin_id = ?1",
         params![plugin_id],
     )?;
-    tx.execute(
-        "DELETE FROM plugin_kv_store WHERE plugin_id = ?1",
-        params![plugin_id],
-    )?;
+    if !keep_data {
+        tx.execute(
+            "DELETE FROM plugin_kv_store WHERE plugin_id = ?1",
+            params![plugin_id],
+        )?;
+    }
     Ok(())
 }
 

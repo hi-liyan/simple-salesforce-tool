@@ -9,7 +9,7 @@ import { parseWorkspaceTabId } from "./logic/workspaceTabs";
 import { resolveConsoleTargetSource } from "./logic/querySidebarConsoleSource.ts";
 import { getVisibleColumns, hasPendingChanges } from "./logic/queryUtils";
 import { SoqlExecutorGlobalEffects } from "./components/SoqlExecutorWorkspace";
-import { createPluginContext, PluginHost } from "../../../plugins/core";
+import { PluginHost } from "../../../plugins/core";
 import { usePluginTabsStore } from "../../../store/usePluginTabsStore";
 
 type QueryPanelProps = {
@@ -277,12 +277,9 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
                   }
                   aria-hidden={!active}
                 >
-                  <PluginWorkspaceTabPane
-                    tabId={parsed.targetId}
+                  <PluginHost
                     pluginId={resolvedPluginId}
-                    selectedSourceId={viewState.selectedSourceId}
-                    selectedSourceType={viewState.selectedSourceType}
-                    sources={viewState.sources}
+                    onCloseSelf={() => usePluginTabsStore.getState().closePluginTab(parsed.targetId)}
                   />
                 </div>
               );
@@ -360,48 +357,6 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
       </div>
     </div>
   );
-}
-
-// 工作区平级插件 Tab 面板：注入隔离的 PluginContext 并支持通过 closeSelf 关闭当前插件实例 Tab。
-function PluginWorkspaceTabPane({
-  tabId,
-  pluginId,
-  selectedSourceId,
-  selectedSourceType,
-  sources
-}: {
-  tabId: string;
-  pluginId: string;
-  selectedSourceId: string;
-  selectedSourceType: string;
-  sources: QueryPanelProps["viewState"]["sources"];
-}) {
-  const ctx = useMemo(
-    () =>
-      createPluginContext({
-        pluginId,
-        onNotify: () => {},
-        onOpenPlugin: (targetId) => {
-          usePluginTabsStore.getState().openPluginTab(targetId, targetId);
-        },
-        onCloseSelf: () => {
-          usePluginTabsStore.getState().closePluginTab(tabId);
-        },
-        getActiveSourceSummary: () =>
-          selectedSourceId
-            ? {
-                id: selectedSourceId,
-                name: sources.find((s) => s.id === selectedSourceId)?.name || "",
-                sourceType: selectedSourceType
-              }
-            : null,
-        getActiveEditorSelection: () => "",
-        insertTextToActiveEditor: () => {}
-      }),
-    [pluginId, selectedSourceId, selectedSourceType, sources, tabId]
-  );
-
-  return <PluginHost pluginId={pluginId} ctx={ctx} />;
 }
 
 export type { QueryPanelActions, QueryPanelViewState } from "./types";

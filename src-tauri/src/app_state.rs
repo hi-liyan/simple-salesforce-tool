@@ -15,6 +15,15 @@ use crate::services::mutation_plan_service::MutationPlanCache;
 use crate::storage::Storage;
 use crate::terminal::TerminalSession;
 
+/// 前端回传给等待中的 AI 插件 MCP 工具的信号（支持进度续期与最终结果）。
+#[derive(Debug, Clone)]
+pub enum PluginToolBridgeSignal {
+    /// 进度心跳：重置等待超时时间。
+    Progress,
+    /// 工具执行完成结果。
+    Finished { ok: bool, content: String },
+}
+
 /// 全局应用状态：包含 SQLite 存储入口、驱动注册表、连接池管理器与共享客户端。
 pub struct AppState {
     /// SQLite 存储入口：命令层与服务层统一通过它访问本地库。
@@ -43,6 +52,9 @@ pub struct AppState {
     pub terminal_sessions: Mutex<HashMap<String, TerminalSession>>,
     /// 局域网文件接收服务运行时（包含端口与关闭句柄）。
     pub lan_file_receiver: Mutex<Option<LanFileReceiverRuntime>>,
+    /// AI 助手调用外部插件 MCP 工具的等待信号通道（按 call_id 索引）。
+    pub plugin_tool_waiters:
+        Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<PluginToolBridgeSignal>>>,
 }
 
 /// 解析并创建应用数据目录，确保数据库可持久化。

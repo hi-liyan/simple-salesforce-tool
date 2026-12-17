@@ -340,19 +340,39 @@ export const api = {
         version: string;
         apiVersion: string;
         description: string;
+        author?: string;
         category: string;
         mountTargets: string[];
+        allowMultipleTabs?: boolean;
         permissions: string[];
+        networkDomains?: string[];
         entry: string;
         icon?: string | null;
+        mcp?: {
+          tools?: Array<{
+            name: string;
+            title?: string;
+            description: string;
+            readOnly?: boolean;
+            requiresConfirmation?: boolean;
+            inputSchema: Record<string, unknown>;
+          }>;
+          resources?: Array<{
+            uri: string;
+            name: string;
+            description?: string;
+            mimeType?: string;
+          }>;
+        } | null;
       };
       packageSha256: string;
       packageSizeBytes: number;
       isUpgrade: boolean;
       previousVersion?: string | null;
+      previousGrantedPermissions?: string[] | null;
     }>("inspect_plugin_package_bytes", { bytes }),
-  // 安装或升级 `.sstplugin` 插件包。
-  installPluginPackageBytes: (bytes: number[]) =>
+  // 安装或升级 `.sstplugin` 插件包（支持传入用户实际批准的权限列表）。
+  installPluginPackageBytes: (bytes: number[], approvedPermissions?: string[]) =>
     invokeApi<{
       pluginId: string;
       name: string;
@@ -367,7 +387,7 @@ export const api = {
       packageSha256: string;
       installedAt: string;
       updatedAt: string;
-    }>("install_plugin_package_bytes", { bytes }),
+    }>("install_plugin_package_bytes", { bytes, approvedPermissions }),
   // 列出全部已安装的外部插件。
   listInstalledPlugins: () =>
     invokeApi<
@@ -387,11 +407,32 @@ export const api = {
         updatedAt: string;
       }[]
     >("list_installed_plugins"),
+  // 列出已启用且授权 ai:provider 的插件 MCP 工具。
+  listPluginMcpTools: () =>
+    invokeApi<
+      {
+        pluginId: string;
+        pluginName: string;
+        toolName: string;
+        title: string;
+        description: string;
+        readOnly: boolean;
+        requiresConfirmation: boolean;
+        inputSchema: Record<string, unknown>;
+      }[]
+    >("list_plugin_mcp_tools"),
+  // 回传插件 MCP 工具长任务心跳续期。
+  renewPluginToolTimeout: (callId: string) =>
+    invokeApi<void>("renew_plugin_tool_timeout", { callId }),
+  // 回传插件 MCP 工具执行结果。
+  submitPluginToolResult: (callId: string, ok: boolean, content: string) =>
+    invokeApi<void>("submit_plugin_tool_result", { callId, ok, content }),
   // 切换已安装外部插件启用状态。
   setInstalledPluginEnabled: (pluginId: string, enabled: boolean) =>
     invokeApi<void>("set_installed_plugin_enabled", { pluginId, enabled }),
-  // 卸载外部插件。
-  uninstallPlugin: (pluginId: string) => invokeApi<void>("uninstall_plugin", { pluginId }),
+  // 卸载外部插件（可选是否保留隔离 KV 数据）。
+  uninstallPlugin: (pluginId: string, keepData?: boolean) =>
+    invokeApi<void>("uninstall_plugin", { pluginId, keepData }),
   // 读取表结构完整定义（用于表结构设计器）。
   getTableStructureSpec: (sourceId: string, tableName: string) =>
     invokeApi<TableStructureSpec>("get_table_structure_spec", { sourceId, tableName }),

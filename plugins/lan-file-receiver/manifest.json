@@ -1,0 +1,13 @@
+{
+  "id": "com.datastudio.lan-file-receiver",
+  "name": "局域网文件接收",
+  "version": "2.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "在局域网开启临时 HTTP 接收端口，方便手机/平板向工作台传文件。",
+  "author": "DataStudio",
+  "category": "network",
+  "mountTargets": ["workspace-tab", "dock-right"],
+  "allowMultipleTabs": false,
+  "permissions": ["network:lan-receiver", "storage"],
+  "entry": "dist/index.html"
+}

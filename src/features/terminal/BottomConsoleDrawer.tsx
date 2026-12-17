@@ -12,7 +12,7 @@ import { api } from "../../api";
 import { NoticeAlert } from "../../components/NoticeAlert";
 import { ReusableTabs } from "../../components/tabs/ReusableTabs";
 import { sortTabsByOrder } from "../../components/tabs/tabOrder";
-import { subscribePluginEvent } from "../../plugins/core/createPluginContext";
+import { subscribePluginEvent } from "../../plugins/core";
 import { useTerminalStore } from "../../store/useTerminalStore";
 import { buildTerminalTabTooltip, type TerminalProcessMeta } from "./uiState.ts";
 import { SavedCommandsPanel } from "./SavedCommandsPanel";
@@ -66,7 +66,9 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
   const sectionRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<TerminalViewportHandle | null>(null);
   const drawerHeightRef = useRef(drawerHeight);
-  drawerHeightRef.current = drawerHeight;
+  useEffect(() => {
+    drawerHeightRef.current = drawerHeight;
+  }, [drawerHeight]);
   const resizeFrameRef = useRef<number | null>(null);
 
   const isWindows = useMemo(() => /Win/i.test(navigator.platform || navigator.userAgent), []);
@@ -90,10 +92,9 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
     };
   }, []);
 
-  // 首次打开时确保存在至少一个默认终端 Tab，并标记已挂载保活。
+  // 首次打开时确保存在至少一个默认终端 Tab。
   useEffect(() => {
     if (!open) return;
-    setHasEverOpened(true);
     if (useTerminalStore.getState().tabs.length === 0) {
       createTerminalTab();
     }
@@ -203,7 +204,7 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
     setQuickSaveRequest({ text: selected.trim(), nonce: Date.now() });
   }, []);
 
-  if (!hasEverOpened) return null;
+  if (!open && !hasEverOpened && tabs.length === 0) return null;
 
   return (
     <div className={`relative flex shrink-0 flex-col ${open ? "" : "hidden"}`}>

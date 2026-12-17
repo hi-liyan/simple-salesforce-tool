@@ -366,6 +366,22 @@ export function AiAssistantPanel({
                 )
               );
               break;
+            case "plugin_tool_confirmation_required":
+              flushBufferedDeltas();
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        blockedNotice: {
+                          sql: `${payload.plugin_id}::${payload.tool_name}`,
+                          reason: payload.reason
+                        }
+                      }
+                    : m
+                )
+              );
+              break;
             case "production_write_blocked":
               flushBufferedDeltas();
               setMessages((prev) =>
