@@ -53,7 +53,7 @@
 
 ### 4. 内置终端与 `.sstplugin` 插件体系
 - **集成终端**：基于 `portable-pty` + `xterm.js` 的跨平台内置终端，直接在工作台内运行 CLI 命令。
-- **独立插件工作区（`plugins/`）**：支持安装与开发独立 `.sstplugin` 扩展包，目前已内置/提供：
+- **独立插件工作区（`plugins/`）**：支持安装与开发独立 `.sstplugin` 扩展包。开发者与 AI 请从[外部插件开发规范](docs/plugin-development-guide.md)开始；仓库提供以下插件源码：
   - `json-formatter`（JSON 格式化）
   - `json-diff` / `text-diff`（结构化与文本对比）
   - `qr-code`（二维码生成）
@@ -97,7 +97,7 @@
    - 在 **对象浏览器** 中检索对象与字段结构；
    - 在 **查询工作台** 编写 SOQL/SQL 或唤起 **AI 助手** 生成查询；
    - 修改表格数据时，先核对 **变更计划预览（Mutation Preview）** 再提交，确保数据安全；
-   - 点击右上角 **插件中心**，安装或启用 `plugins/out/*.sstplugin` 工具插件提升日常效率。
+   - 点击右上角 **插件中心**，安装或启用 `dist-plugins/*.sstplugin` 工具插件提升日常效率。
 
 ---
 
@@ -129,8 +129,8 @@ pnpm test:datagrid-utils
 pnpm test:query-panel
 pnpm test:tools-panel
 
-# 6. 打包全部独立插件为 .sstplugin（产物输出至 plugins/out/）
-node plugins/pack-all.mjs
+# 6. 打包全部独立插件为 .sstplugin（产物输出至 dist-plugins/）
+pnpm pack:plugins
 ```
 
 > Rust 后端独立检查可在 `src-tauri/` 目录下执行 `cargo check` 或 `cargo test`。

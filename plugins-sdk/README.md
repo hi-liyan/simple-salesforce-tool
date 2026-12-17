@@ -1,33 +1,7 @@
-# `.sstplugin` 外部插件开发与打包规范
+# `.sstplugin` 插件 SDK 与单包打包
 
-## 1. 插件包目录结构
+面向开发者与 AI 的唯一使用入口：[外部插件开发规范](../docs/plugin-development-guide.md)。包含完整示例、权限与 SDK 参考、AI 工具及验收清单。
 
-```text
-<plugin-id>-<version>.sstplugin   # 本质为 ZIP 归档
-├── manifest.json                 # 插件清单（必需）
-├── icon.svg                      # 可选图标
-└── dist/
-    └── index.html                # 沙箱入口（必需）
-```
-
-## 2. `manifest.json` 字段规范
-
-- `id`: 全局唯一小写标识（如 `com.example.hello-sql`，不可使用 `builtin.` 前缀）
-- `name`: 插件名称
-- `version`: SemVer 版本号（如 `1.0.0`）
-- `apiVersion`: 兼容宿主 SDK 版本（如 `^1.0.0`）
-- `mountTargets`: `["workspace-tab", "dock-right", "modal"]`
-- `permissions`: 按最小权限声明，可选值：
-  - `storage`（插件隔离 KV 持久化）
-  - `workspace:read`（读取当前数据源摘要、编辑器选区）
-  - `workspace:write`（向当前编辑器插入文本）
-  - `clipboard` / `ipc:terminal` / `ipc:lan-receiver`
-- `entry`: 入口 HTML 相对路径（默认 `dist/index.html`）
-
-## 3. 打包示例插件
-
-```bash
-node plugins-sdk/pack-plugin.mjs plugins-sdk/example-hello-sql
-```
-
-执行后将生成 `plugins-sdk/example-hello-sql/com.example.hello-sql-1.0.0.sstplugin`，可在程序右上角 **插件中心 -> 安装 .sstplugin** 直接审批权限并安装。
+- 当前新插件使用[浏览器 SDK v2](../plugins/shared/sst-sdk.js)，不要从旧版 `sdk.ts` 或旧版 `example-hello-sql` 复制 API 和 Manifest。
+- 在仓库根目录运行 `pnpm pack:plugins`，批量打包 `plugins/` 并注入浏览器 SDK。
+- `pack-plugin.mjs` 是**单包 ZIP 打包器**，不构建前端、不注入 SDK；用法见规范的「单独打包与更新」。
