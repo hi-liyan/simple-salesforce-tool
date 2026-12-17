@@ -131,6 +131,9 @@ pub struct ExternalPluginManifest {
     /// 插件图标相对路径（可选，如 `icon.svg`）。
     #[serde(default)]
     pub icon: Option<String>,
+    /// 插件启动参数 JSON Schema（可选，供 AI 助手自动适配第三方插件传参）。
+    #[serde(default)]
+    pub launch_params_schema: Option<serde_json::Value>,
     /// 类 MCP 能力声明（可选）。
     #[serde(default)]
     pub mcp: Option<PluginMcpManifest>,
@@ -715,6 +718,14 @@ fn validate_manifest(
         }
     }
     validate_network_domains(&manifest.network_domains)?;
+
+    if let Some(schema) = &manifest.launch_params_schema {
+        if !schema.is_object() {
+            return Err(AppError::Biz(
+                "manifest.launchParamsSchema 必须为合法的 JSON Schema 对象".to_string(),
+            ));
+        }
+    }
 
     if let Some(mcp) = &manifest.mcp {
         if (!mcp.tools.is_empty() || !mcp.resources.is_empty())

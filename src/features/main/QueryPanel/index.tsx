@@ -282,6 +282,8 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
                 >
                   <PluginHost
                     pluginId={resolvedPluginId}
+                    launchParams={matchedPluginTab?.launchParams}
+                    launchNonce={matchedPluginTab?.launchNonce}
                     onCloseSelf={() => usePluginTabsStore.getState().closePluginTab(parsed.targetId)}
                   />
                 </div>

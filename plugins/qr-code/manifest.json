@@ -1,13 +1,32 @@
 {
   "id": "com.datastudio.qr-code",
-  "name": "二维码与文本编码",
-  "version": "2.0.0",
+  "name": "二维码生成",
+  "version": "2.1.0",
   "apiVersion": "^2.0.0",
-  "description": "离线安全的二维码/URL 编解码与历史记录工具。",
+  "description": "离线将文本或链接生成二维码，支持多变量插值、模板保存、复制和下载 PNG。",
   "author": "DataStudio",
   "category": "dev-tool",
   "mountTargets": ["workspace-tab"],
   "allowMultipleTabs": false,
   "permissions": ["storage", "clipboard:write", "dialog:save"],
+  "launchParamsSchema": {
+    "type": "object",
+    "description": "打开二维码生成插件时可自动填入的初始参数",
+    "properties": {
+      "text": {
+        "type": "string",
+        "description": "需要生成二维码的文本或链接地址"
+      },
+      "scale": {
+        "type": "integer",
+        "description": "可选，每模块像素大小（4 至 12）"
+      },
+      "errorCorrectionLevel": {
+        "type": "string",
+        "enum": ["L", "M", "Q", "H"],
+        "description": "可选，纠错等级"
+      }
+    }
+  },
   "entry": "dist/index.html"
 }

@@ -94,7 +94,7 @@ pnpm pack:plugins
 
 ### 单独打包与更新
 
-- **仓库批量打包**扫描 `plugins/<目录>/manifest.json`，打包整个插件目录，并把 [浏览器 SDK](../plugins/shared/sst-sdk.js) 放到归档内的 `dist/sdk.js`。插件目录不得含源码密钥、`.env`、私有输入、`node_modules`、其他安装包或无关构建产物。包中的文件用户均可查看。
+- **仓库批量打包**扫描 `plugins/<目录>/manifest.json`，打包插件目录（不包含顶层 `src/` 源码目录），并把 [浏览器 SDK](../plugins/shared/sst-sdk.js) 放到归档内的 `dist/sdk.js`。插件目录不得含源码密钥、`.env`、私有输入、`node_modules`、其他安装包或无关构建产物。包中的文件用户均可查看。
 - **仓库外或只发一个包**：准备一个只含 `manifest.json` 和静态产物的暂存目录；如果 `app.js` 引用了 `./sdk.js`，先把同版本的浏览器 SDK 复制到 `<暂存目录>/dist/sdk.js`。从宿主仓库根目录执行 `node plugins-sdk/pack-plugin.mjs "<暂存目录>" "<暂存目录以外的路径>/<id>-<version>.sstplugin"`。先创建输出父目录；Windows 使用 PowerShell 压缩，其他平台需要系统 `zip`。单包脚本不会注入 SDK，也不会替你构建前端。也可用标准 ZIP 工具打包**目录内容**再命名为 `.sstplugin`，不要把暂存目录本身套在包内。
 - **更新**：保持 `id` 不变、提升 `version`，并在插件中心导入新包。用户可以重新审批权限。兼容旧 KV 格式或在插件内小步迁移；不要要求用户先卸载，当前插件中心的卸载操作会删除该插件的 KV。SHA-256 摘要可用于核对文件，不是发布者签名。
 
@@ -114,7 +114,8 @@ pnpm pack:plugins
 | `permissions` | 必须只列真正需要的权限；无权限写 `[]`。权限声明不是用户授予。 |
 | `networkDomains` | 仅随 `network:http` 使用。必须明确列出实际访问的具体来源，例如 `https://api.example.com`；不要留空来获得广泛联网权限，不使用通配域名。 |
 | `entry`、`icon` | `entry` 默认 `dist/index.html`，推荐显式声明。`icon` 为可选的包内资源路径；不要依赖宿主一定采用自定义图标。 |
-| `mcp` | 可选；仅在提供 AI 工具时配置 `mcp.tools`。见第 5 节。 |
+| `launchParamsSchema` | 可选；标准 JSON Schema 对象，用于声明插件打开时可接收的 `launchParams` 字段与说明，无需 `ai:provider` 权限即可让 AI 助手自动适配并带参打开该插件 Tab。 |
+| `mcp` | 可选；仅在提供 AI 后台/无头计算工具时配置 `mcp.tools`。见第 5 节。 |
 
 ## 3. SDK、权限和调用约定
 
@@ -133,7 +134,7 @@ pnpm pack:plugins
 | `terminal:send` | 仅通过专用的 `capabilities.invoke` 使用受控终端能力。常规工具只做预填，先展示将发送的内容，不在加载或 AI 回调中执行终端命令。 |
 | `ai:provider` | `mcp.registerToolHandler(toolName, handler)`，为已声明的工具绑定实际处理函数。不会给予其他权限。 |
 
-`onChange`、`events.on`、`registerToolHandler` 都返回清理函数；短生命周期界面应在销毁时调用。事件总线不是保密渠道：使用 `<plugin-id>:<event>` 命名，只传小体积、非敏感的 JSON 数据，不发射或订阅 `host:`、`terminal:` 保留前缀，不自行模拟宿主事件。常见主题值为 `{ mode, tokens }`，不论宿主主题如何切换都要保证可读性。
+`onChange`、`events.on`、`registerToolHandler` 都返回清理函数；短生命周期界面应在销毁时调用。事件总线不是保密渠道：使用 `<plugin-id>:<event>` 命名，只传小体积、非敏感的 JSON 数据，不自行发射 `host:`、`terminal:` 保留前缀（如需支持已打开 Tab 接收 AI 新参数，仅可订阅宿主下发的 `host:launch-params` 事件）。常见主题值为 `{ mode, tokens }`，不论宿主主题如何切换都要保证可读性。
 
 ## 4. 沙箱与交互红线
 
@@ -189,6 +190,45 @@ ctx.mcp.registerToolHandler("count_code_points", (args) => {
 - **无 UI 依赖。** 助手可复用已打开的实例，也可能在没有打开 Tab 时启动隐藏 iframe。注册不要等待用户点击；逻辑不要依赖当前选区、可见控件或之前在内存中保存的数据。耗时任务可报告真实进度，但仍应有明确的时间与输入上限。
 - `readOnly` 必须如实声明；有副作用的工具至少使用 `readOnly: false`、`requiresConfirmation: true`，并遵守能力自身的授权和确认规则。不要把模型传入的参数或确认标记视为用户授权；默认优先实现确定性的本地只读工具。
 - 验证时先重新打包并批准新增权限，开启已配置模型的 AI 助手，用 `A😀中` 请求这个工具，检查工具调用结果是 `{ "count": 3 }`。分别测试插件页面打开、页面关闭、拒绝授权和无效输入；不能仅凭助手最终回复判断工具执行成功。
+
+### 5.1 推荐：声明 `launchParamsSchema` 让 AI 助手自动带参打开
+
+如果你的插件面向可见 UI（如二维码生成、JSON 格式化、文本对比），希望 AI 助手在用户一句话指令（如“打开二维码插件，把 `https://example.com` 转成二维码”）时**一步打开插件 Tab 并自动预填参数**，无需申请 `ai:provider` 或编写 `mcp.tools`，只需在 `manifest.json` 声明 `launchParamsSchema`：
+
+```json
+{
+  "launchParamsSchema": {
+    "type": "object",
+    "description": "打开插件时可自动填入的初始参数",
+    "properties": {
+      "text": { "type": "string", "description": "需要处理的文本或链接" }
+    }
+  }
+}
+```
+
+在插件 `app.js` 中同时兼容**首次挂载读取 `ctx.launchParams`** 与**已打开状态下订阅 `host:launch-params` 热更新**：
+
+```js
+function applyLaunchParams(params) {
+  if (!params || typeof params !== "object") return;
+  if (typeof params.text === "string" && params.text) {
+    // 填入插件输入框并触发渲染（注意：不得自动触发写库、联网等高危操作）。
+    inputEl.value = params.text;
+    renderPreview();
+  }
+}
+
+// 1. 首次挂载打开时应用 launchParams
+applyLaunchParams(ctx.launchParams);
+
+// 2. 插件 Tab 已处于打开状态时，接收宿主（含 AI 助手）再次调度传来的新参数
+ctx.events.on("host:launch-params", (payload) => {
+  if (payload?.pluginId === ctx.pluginId) {
+    applyLaunchParams(payload.params);
+  }
+});
+```
 
 ## 6. 开发者与 AI 交付清单
 

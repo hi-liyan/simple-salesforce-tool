@@ -395,6 +395,14 @@ export function AiAssistantPanel({
               );
               setStatusText("已在查询控制台执行 SQL");
               break;
+            case "dispatch_open_plugin_tab":
+              // 行内注释：调度工作区打开/激活目标插件 Tab 并透传启动参数。
+              bridgeRef.current.onOpenPluginTab(
+                payload.plugin_id,
+                payload.launch_params ?? undefined
+              );
+              setStatusText(`已打开插件 ${payload.plugin_id}`);
+              break;
             case "context_compacted":
               setStatusText(
                 payload.strategy === "prune"

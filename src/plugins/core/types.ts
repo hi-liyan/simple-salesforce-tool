@@ -131,6 +131,7 @@ export interface ExternalPluginManifest {
   networkDomains?: string[];
   entry: string;
   icon?: string | null;
+  launchParamsSchema?: Record<string, unknown> | null;
   mcp?: PluginMcpManifest | null;
 }
 

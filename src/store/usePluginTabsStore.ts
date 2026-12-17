@@ -11,6 +11,10 @@ export type WorkspacePluginTab = {
   pluginId: string;
   // Tab 展示标题。
   title: string;
+  // 传递给插件的启动参数（用于 AI 助手或宿主调度预填）。
+  launchParams?: Record<string, unknown>;
+  // 每次带参唤醒时递增的瞬态 nonce，供已打开插件热更新参数。
+  launchNonce?: number;
 };
 
 type PluginTabsState = {
@@ -18,8 +22,13 @@ type PluginTabsState = {
   pluginTabs: WorkspacePluginTab[];
   // 最近一次请求激活的插件实例 Tab ID（供 useWorkspaceTabs 同步激活焦点）。
   pendingActivatePluginTabId: string;
-  // 打开并激活插件 Tab；当 allowMultipleTabs 为 false 时聚焦已有实例。
-  openPluginTab: (pluginId: string, title: string, allowMultipleTabs?: boolean) => void;
+  // 打开并激活插件 Tab；当 allowMultipleTabs 为 false 时聚焦已有实例并更新启动参数。
+  openPluginTab: (
+    pluginId: string,
+    title: string,
+    allowMultipleTabs?: boolean,
+    launchParams?: Record<string, unknown>
+  ) => void;
   // 关闭指定插件实例 Tab（兼容传入 tabId 或 pluginId）。
   closePluginTab: (tabIdOrPluginId: string) => void;
   // 批量关闭插件实例 Tab。
@@ -32,18 +41,31 @@ export const usePluginTabsStore = create<PluginTabsState>((set) => ({
   pluginTabs: [],
   pendingActivatePluginTabId: "",
 
-  openPluginTab: (pluginId, title, allowMultipleTabs = false) =>
+  openPluginTab: (pluginId, title, allowMultipleTabs = false, launchParams) =>
     set((state) => {
+      const nextNonce = launchParams ? Date.now() : undefined;
       if (!allowMultipleTabs) {
         const existing = state.pluginTabs.find((t) => t.pluginId === pluginId);
         if (existing) {
-          return { pendingActivatePluginTabId: existing.tabId };
+          return {
+            pluginTabs: launchParams
+              ? state.pluginTabs.map((t) =>
+                  t.tabId === existing.tabId
+                    ? { ...t, launchParams, launchNonce: nextNonce }
+                    : t
+                )
+              : state.pluginTabs,
+            pendingActivatePluginTabId: existing.tabId
+          };
         }
       }
       pluginTabInstanceSeq += 1;
       const tabId = `${pluginId}::${pluginTabInstanceSeq}`;
       return {
-        pluginTabs: [...state.pluginTabs, { tabId, pluginId, title }],
+        pluginTabs: [
+          ...state.pluginTabs,
+          { tabId, pluginId, title, launchParams, launchNonce: nextNonce }
+        ],
         pendingActivatePluginTabId: tabId
       };
     }),

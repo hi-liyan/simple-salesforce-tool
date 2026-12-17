@@ -115,6 +115,11 @@ pub enum AgentEvent {
         object_name: Option<String>,
         auto_execute: bool,
     },
+    /// 调度前端打开并激活指定插件工作区 Tab（可附带启动参数）。
+    DispatchOpenPluginTab {
+        plugin_id: String,
+        launch_params: Option<Value>,
+    },
     /// 历史上下文触发自动压缩。
     ContextCompacted {
         removed_count: usize,

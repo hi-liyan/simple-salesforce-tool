@@ -71,6 +71,12 @@ export type AgentEvent =
     }
   | {
       sessionId: string;
+      type: "dispatch_open_plugin_tab";
+      plugin_id: string;
+      launch_params?: Record<string, unknown> | null;
+    }
+  | {
+      sessionId: string;
       type: "context_compacted";
       removed_count: number;
       remaining_count: number;
@@ -225,4 +231,5 @@ export type AiWorkspaceContextBridge = {
   onReplaceEditorSql: (sql: string, targetSourceId?: string) => void;
   onOpenNewConsoleWithSql: (sql: string, targetSourceId?: string) => void;
   onExecuteSqlDirect: (sql: string, targetSourceId?: string) => void;
+  onOpenPluginTab: (pluginId: string, launchParams?: Record<string, unknown>) => void;
 };

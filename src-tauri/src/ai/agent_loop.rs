@@ -15,9 +15,10 @@ use crate::ai::prompts::{
 };
 use crate::ai::provider::{register_stream, stream_model_turn, unregister_stream};
 use crate::ai::tools::{
-    build_agent_tools, check_tool_write_gate, execute_agent_tool, AgentToolContext, WriteGateCheck,
+    build_agent_tools, check_tool_write_gate, execute_agent_tool, validate_plugin_for_open,
+    AgentToolContext, WriteGateCheck,
 };
-use crate::app_state::AppState;
+use crate::app_state::{ensure_data_dir, AppState};
 use crate::error::AppError;
 use crate::services::source_service::SourceService;
 use crate::storage::ai_repo::{
@@ -537,6 +538,7 @@ async fn run_agent_stream_inner(
         .iter()
         .map(String::as_str)
         .collect();
+    let plugins_dir = ensure_data_dir(app).ok().map(|d| d.join("plugins"));
     let tool_ctx = AgentToolContext {
         storage: &state.storage,
         driver_registry: &state.driver_registry,
@@ -546,6 +548,7 @@ async fn run_agent_stream_inner(
         capabilities,
         confirmed_write_sql: request.confirmed_write_sql.clone(),
         confirmed_source_id: request.confirmed_source_id.clone(),
+        plugins_dir,
     };
 
     let mut messages = request.history.clone();
@@ -836,6 +839,54 @@ async fn run_agent_stream_inner(
         for (idx, call) in sequential_calls {
             let result = if let Some(route) = plugin_routes.get(call.name.as_str()) {
                 invoke_plugin_mcp_tool(app, state, &request.session_id, route, call).await
+            } else if call.name == "open_plugin_tab" {
+                let plugin_id = call
+                    .arguments
+                    .get("pluginId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let launch_params = call
+                    .arguments
+                    .get("launchParams")
+                    .filter(|v| v.is_object())
+                    .cloned();
+                match validate_plugin_for_open(
+                    &state.storage,
+                    tool_ctx.plugins_dir.as_ref(),
+                    &plugin_id,
+                ) {
+                    Ok(plugin_name) => {
+                        emit_agent_event(
+                            app,
+                            &request.session_id,
+                            AgentEvent::DispatchOpenPluginTab {
+                                plugin_id: plugin_id.clone(),
+                                launch_params: launch_params.clone(),
+                            },
+                        );
+                        ToolResult {
+                            tool_call_id: call.id.clone(),
+                            tool_name: call.name.clone(),
+                            content: json!({
+                                "dispatched": true,
+                                "pluginId": plugin_id,
+                                "pluginName": plugin_name,
+                                "launchParams": launch_params,
+                                "note": "已在用户的工作区打开并激活该插件 Tab，并传入了启动参数。"
+                            })
+                            .to_string(),
+                            is_error: false,
+                        }
+                    }
+                    Err(err_msg) => ToolResult {
+                        tool_call_id: call.id.clone(),
+                        tool_name: call.name.clone(),
+                        content: err_msg,
+                        is_error: true,
+                    },
+                }
             } else if call.name == "execute_query" || call.name == "explain_query" {
                 let raw_sql = call
                     .arguments

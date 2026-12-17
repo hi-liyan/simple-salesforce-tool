@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { ErrorBoundary } from "../../components/ErrorBoundary.tsx";
+import { emitPluginEvent } from "./events.ts";
 import { PluginIframeHost, type PluginSandboxHandle } from "./PluginIframeHost.tsx";
 import { usePluginRuntime } from "./PluginRuntimeProvider.tsx";
 import { getPlugin } from "./registry.ts";
@@ -11,13 +12,26 @@ type PluginHostProps = {
   onCloseSelf: () => void;
   // 可选启动参数。
   launchParams?: Record<string, unknown>;
+  // 每次宿主带参重新激活时递增的 nonce，用于向已打开插件广播热更新参数。
+  launchNonce?: number;
 };
 
 // 插件渲染宿主：统一从 PluginRuntimeProvider 获取宿主桥接，在独立 iframe 沙箱中运行外部插件。
-export function PluginHost({ pluginId, onCloseSelf, launchParams }: PluginHostProps) {
+export function PluginHost({ pluginId, onCloseSelf, launchParams, launchNonce }: PluginHostProps) {
   const manifest = getPlugin(pluginId);
   const { createHostBridge, registerSandboxHandle } = usePluginRuntime();
   const handleRef = useRef<PluginSandboxHandle | null>(null);
+  const lastBroadcastNonceRef = useRef<number | undefined>(launchNonce);
+
+  // 当已挂载的插件 Tab 收到新的 launchNonce 时，通过事件总线热推送启动参数。
+  useEffect(() => {
+    if (!launchNonce || launchNonce === lastBroadcastNonceRef.current) return;
+    lastBroadcastNonceRef.current = launchNonce;
+    emitPluginEvent("host:launch-params", {
+      pluginId,
+      params: launchParams || {}
+    });
+  }, [launchNonce, launchParams, pluginId]);
 
   const hostBridge = useMemo(() => createHostBridge(onCloseSelf), [createHostBridge, onCloseSelf]);
 

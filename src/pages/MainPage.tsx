@@ -418,8 +418,12 @@ export function MainPage() {
     }
   }
 
-  // 打开指定外部插件：按 mountTargets 路由至独立弹窗、右侧停靠浮岛或工作区平级 Tab。
-  function handleLaunchPlugin(pluginId: string, forceNewTab = false) {
+  // 打开指定外部插件：按 mountTargets 路由至独立弹窗、右侧停靠浮岛或工作区平级 Tab，并支持透传启动参数。
+  function handleLaunchPlugin(
+    pluginId: string,
+    forceNewTab = false,
+    launchParams?: Record<string, unknown>
+  ) {
     const manifest = getPlugin(pluginId);
     if (!manifest || !manifest.enabled) return;
     setPluginCenterOpen(false);
@@ -435,7 +439,7 @@ export function MainPage() {
     }
     usePluginTabsStore
       .getState()
-      .openPluginTab(pluginId, manifest.name, forceNewTab || manifest.allowMultipleTabs);
+      .openPluginTab(pluginId, manifest.name, forceNewTab || manifest.allowMultipleTabs, launchParams);
     queryPanelActions.onSetViewMode("query");
   }
 
@@ -574,6 +578,9 @@ export function MainPage() {
       onExecuteSqlDirect: (sql, targetSourceId) => {
         queryPanelActions.onSetViewMode("query");
         queryPanelActions.onOpenConsole(resolveTargetSource(targetSourceId), sql, "standard", true);
+      },
+      onOpenPluginTab: (pluginId, launchParams) => {
+        handleLaunchPlugin(pluginId, false, launchParams);
       }
     };
   }, [
