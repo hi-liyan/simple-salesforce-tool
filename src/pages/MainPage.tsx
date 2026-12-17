@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
-import { Blocks, Cpu, Puzzle, Trash2, Upload, X } from "lucide-react";
+import { Cpu, X } from "lucide-react";
 import { NoticeAlert } from "../components/NoticeAlert";
 import { listDataSourceDrivers, getDataSourceDriver } from "../drivers/registry";
 import { AiAssistantPanel } from "../features/ai/AiAssistantPanel";
@@ -14,13 +14,10 @@ import { CustomTitleBar } from "../layouts/CustomTitleBar";
 import {
   getPlugin,
   listPlugins,
+  PluginCenterModal,
   PluginHost,
-  PluginInstallModal,
   PluginRuntimeProvider,
-  registerExternalPluginRecord,
-  syncInstalledPluginsToRegistry,
-  unregisterPlugin,
-  type PluginPackageInspection
+  syncInstalledPluginsToRegistry
 } from "../plugins/core";
 import { useAppStore } from "../store/useAppStore";
 import { useSoqlExecutorStore } from "../store/useSoqlExecutorStore";
@@ -155,15 +152,6 @@ export function MainPage() {
   const [pluginRegistryTick, setPluginRegistryTick] = useState(0);
   // 弹窗模式打开的插件 ID。
   const [modalPluginId, setModalPluginId] = useState<string | null>(null);
-  // 待审批安装的 `.sstplugin` 预览包信息。
-  const [pendingPluginInstall, setPendingPluginInstall] = useState<{
-    bytes: number[];
-    inspection: PluginPackageInspection;
-  } | null>(null);
-  const [pluginInstalling, setPluginInstalling] = useState(false);
-  // 外部插件包操作中的错误或状态提示。
-  const [pluginInstallError, setPluginInstallError] = useState("");
-  const pluginFileInputRef = useRef<HTMLInputElement | null>(null);
   // 驱动管理弹窗开关。
   const [driverManagerOpen, setDriverManagerOpen] = useState(false);
   const aiDockOpen = useAiStore((state) => state.dockOpen);
@@ -431,21 +419,23 @@ export function MainPage() {
   }
 
   // 打开指定外部插件：按 mountTargets 路由至独立弹窗、右侧停靠浮岛或工作区平级 Tab。
-  function handleLaunchPlugin(pluginId: string) {
+  function handleLaunchPlugin(pluginId: string, forceNewTab = false) {
     const manifest = getPlugin(pluginId);
     if (!manifest || !manifest.enabled) return;
     setPluginCenterOpen(false);
-    if (manifest.mountTargets.includes("modal") && !manifest.mountTargets.includes("workspace-tab")) {
-      setModalPluginId(pluginId);
-      return;
-    }
-    if (manifest.mountTargets.includes("dock-right") && !manifest.mountTargets.includes("workspace-tab")) {
-      setRightDockPluginId(pluginId);
-      return;
+    if (!forceNewTab) {
+      if (manifest.mountTargets.includes("modal") && !manifest.mountTargets.includes("workspace-tab")) {
+        setModalPluginId(pluginId);
+        return;
+      }
+      if (manifest.mountTargets.includes("dock-right") && !manifest.mountTargets.includes("workspace-tab")) {
+        setRightDockPluginId(pluginId);
+        return;
+      }
     }
     usePluginTabsStore
       .getState()
-      .openPluginTab(pluginId, manifest.name, manifest.allowMultipleTabs);
+      .openPluginTab(pluginId, manifest.name, forceNewTab || manifest.allowMultipleTabs);
     queryPanelActions.onSetViewMode("query");
   }
 
@@ -797,156 +787,19 @@ export function MainPage() {
             </div>
           )}
 
-          {/* 插件中心弹窗：展示全部已注册内置/外部插件，支持 `.sstplugin` 安装、权限审批、启停与卸载。 */}
-          {pluginCenterOpen && (
-            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/25 backdrop-blur-[2px]">
-              <div className="w-[660px] max-w-[92vw] rounded-2xl border border-base-300 bg-base-100 p-4 shadow-2xl">
-                <div className="mb-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[14px] font-semibold">
-                    <Blocks size={16} className="text-primary" />
-                    <span>插件中心</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={pluginFileInputRef}
-                      type="file"
-                      accept=".sstplugin,.zip"
-                      className="hidden"
-                      onChange={async (event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = "";
-                        if (!file) return;
-                        setPluginInstallError("");
-                        try {
-                          const buffer = await file.arrayBuffer();
-                          const bytes = Array.from(new Uint8Array(buffer));
-                          const inspection = (await api.inspectPluginPackageBytes(
-                            bytes
-                          )) as PluginPackageInspection;
-                          setPendingPluginInstall({ bytes, inspection });
-                        } catch (error) {
-                          setPluginInstallError(String(error));
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => pluginFileInputRef.current?.click()}
-                      className="btn btn-primary btn-xs gap-1"
-                    >
-                      <Upload size={12} />
-                      安装 .sstplugin
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPendingPluginInstall(null);
-                        setPluginInstallError("");
-                        setPluginCenterOpen(false);
-                      }}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral/70 hover:bg-base-200"
-                    >
-                      <X size={15} />
-                    </button>
-                  </div>
-                </div>
-
-                {pluginInstallError && (
-                  <div className="mb-3 rounded-lg border border-error/40 bg-error/10 px-3 py-2 text-[12px] text-error">
-                    {pluginInstallError}
-                  </div>
-                )}
-
-                {pendingPluginInstall && (
-                  <PluginInstallModal
-                    inspection={pendingPluginInstall.inspection}
-                    installing={pluginInstalling}
-                    onCancel={() => setPendingPluginInstall(null)}
-                    onConfirm={async (approvedPermissions) => {
-                      setPluginInstalling(true);
-                      try {
-                        const installed = await api.installPluginPackageBytes(
-                          pendingPluginInstall.bytes,
-                          approvedPermissions
-                        );
-                        registerExternalPluginRecord(installed);
-                        setPendingPluginInstall(null);
-                        setPluginRegistryTick((n) => n + 1);
-                      } catch (error) {
-                        setPluginInstallError(String(error));
-                      } finally {
-                        setPluginInstalling(false);
-                      }
-                    }}
-                  />
-                )}
-
-                <div className="grid max-h-[60vh] grid-cols-2 gap-2.5 overflow-auto pr-0.5">
-                  {registeredPlugins.length === 0 && (
-                    <div className="col-span-2 rounded-xl border border-dashed border-base-300 bg-base-200/30 px-4 py-8 text-center text-[12px] text-neutral/70">
-                      暂无已安装插件，可点击右上角「安装 .sstplugin」导入本地插件包。
-                    </div>
-                  )}
-                  {registeredPlugins.map((plugin) => {
-                    const isDisabled = plugin.enabled === false;
-                    return (
-                      <div
-                        key={plugin.id}
-                        className={`flex items-start gap-2.5 rounded-xl border border-base-300/80 bg-base-200/35 p-3 transition-colors ${isDisabled ? "opacity-60" : "hover:border-primary/40 hover:bg-primary/5"}`}
-                      >
-                        <button
-                          type="button"
-                          disabled={isDisabled}
-                          onClick={() => handleLaunchPlugin(plugin.id)}
-                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                        >
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <Puzzle size={16} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[13px] font-semibold">{plugin.name}</span>
-                              <span className="rounded bg-base-300/60 px-1.5 py-0.5 text-[10px] text-neutral/70">
-                                v{plugin.version}
-                              </span>
-                            </div>
-                            <p className="mt-1 line-clamp-2 text-[11px] text-neutral/70">{plugin.description}</p>
-                          </div>
-                        </button>
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          <input
-                            type="checkbox"
-                            className="toggle toggle-xs toggle-primary"
-                            checked={!isDisabled}
-                            title={isDisabled ? "启用插件" : "禁用插件"}
-                            onChange={async () => {
-                              const nextEnabled = Boolean(isDisabled);
-                              await api.setInstalledPluginEnabled(plugin.id, nextEnabled);
-                              const records = await api.listInstalledPlugins();
-                              syncInstalledPluginsToRegistry(records);
-                              setPluginRegistryTick((n) => n + 1);
-                            }}
-                          />
-                          <button
-                            type="button"
-                            title="卸载插件"
-                            className="btn btn-ghost btn-xs px-1 text-error"
-                            onClick={async () => {
-                              await api.uninstallPlugin(plugin.id, false);
-                              unregisterPlugin(plugin.id);
-                              setPluginRegistryTick((n) => n + 1);
-                            }}
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
+          {/* 插件中心弹窗：支持安装审批、启停、查看详情与权限、二次确认卸载。 */}
+          <PluginCenterModal
+            open={pluginCenterOpen}
+            plugins={registeredPlugins}
+            onClose={() => setPluginCenterOpen(false)}
+            onLaunchPlugin={handleLaunchPlugin}
+            onPluginUninstalled={(pluginId) => {
+              usePluginTabsStore.getState().closePluginTab(pluginId);
+              if (rightDockPluginId === pluginId) setRightDockPluginId(null);
+              if (modalPluginId === pluginId) setModalPluginId(null);
+            }}
+            onRegistryChanged={() => setPluginRegistryTick((n) => n + 1)}
+          />
 
           {/* 统一新建/编辑/复制数据源弹窗。 */}
           <SourceConnectionModal
@@ -1128,21 +981,47 @@ export function MainPage() {
                   const startWidth = aiDockWidth;
                   const prevCursor = document.body.style.cursor;
                   const prevSelect = document.body.style.userSelect;
+                  const targetEl = event.currentTarget;
                   document.body.style.cursor = "col-resize";
                   document.body.style.userSelect = "none";
+                  // 行内注释：标记全局拖拽状态以禁用 iframe 指针事件，彻底避免鼠标滑入插件沙箱后丢失 pointerup 导致粘连。
+                  document.body.dataset.resizing = "true";
+                  try {
+                    targetEl.setPointerCapture(event.pointerId);
+                  } catch {
+                    // 忽略不支持指针捕获的场景。
+                  }
 
-                  const onMove = (moveEvent: PointerEvent) => {
-                    const delta = startX - moveEvent.clientX;
-                    setAiDockWidth(startWidth + delta);
-                  };
-                  const onUp = () => {
+                  const cleanup = () => {
+                    delete document.body.dataset.resizing;
                     document.body.style.cursor = prevCursor;
                     document.body.style.userSelect = prevSelect;
                     window.removeEventListener("pointermove", onMove);
-                    window.removeEventListener("pointerup", onUp);
+                    window.removeEventListener("pointerup", cleanup);
+                    window.removeEventListener("pointercancel", cleanup);
+                    window.removeEventListener("blur", cleanup);
+                    try {
+                      if (targetEl.hasPointerCapture(event.pointerId)) {
+                        targetEl.releasePointerCapture(event.pointerId);
+                      }
+                    } catch {
+                      // 忽略释放失败。
+                    }
                   };
+
+                  const onMove = (moveEvent: PointerEvent) => {
+                    if (moveEvent.buttons === 0) {
+                      cleanup();
+                      return;
+                    }
+                    const delta = startX - moveEvent.clientX;
+                    setAiDockWidth(startWidth + delta);
+                  };
+
                   window.addEventListener("pointermove", onMove);
-                  window.addEventListener("pointerup", onUp);
+                  window.addEventListener("pointerup", cleanup);
+                  window.addEventListener("pointercancel", cleanup);
+                  window.addEventListener("blur", cleanup);
                 }}
                 className="group relative -ml-1.5 w-2 shrink-0 cursor-col-resize select-none"
               >

@@ -6,3 +6,4 @@ export * from "./PluginIframeHost.tsx";
 export * from "./PluginRpcGateway.ts";
 export * from "./PluginRuntimeProvider.tsx";
 export * from "./PluginInstallModal.tsx";
+export * from "./PluginCenterModal.tsx";

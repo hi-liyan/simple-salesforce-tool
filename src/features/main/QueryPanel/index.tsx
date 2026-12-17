@@ -9,7 +9,7 @@ import { parseWorkspaceTabId } from "./logic/workspaceTabs";
 import { resolveConsoleTargetSource } from "./logic/querySidebarConsoleSource.ts";
 import { getVisibleColumns, hasPendingChanges } from "./logic/queryUtils";
 import { SoqlExecutorGlobalEffects } from "./components/SoqlExecutorWorkspace";
-import { PluginHost } from "../../../plugins/core";
+import { getPlugin, PluginHost } from "../../../plugins/core";
 import { usePluginTabsStore } from "../../../store/usePluginTabsStore";
 
 type QueryPanelProps = {
@@ -231,7 +231,10 @@ export function QueryPanel({ viewState, actions }: QueryPanelProps) {
             actions.onOpenConsole(targetSource || undefined, undefined, "diff"); // 行内注释：按当前工作区上下文数据源新建查询 Diff 控制台 Tab。
           }}
           onOpenPlugin={(pluginId, title) => {
-            usePluginTabsStore.getState().openPluginTab(pluginId, title); // 行内注释：支持同一插件多实例在工作区 Tab 中打开。
+            const manifest = getPlugin(pluginId);
+            usePluginTabsStore
+              .getState()
+              .openPluginTab(pluginId, title, manifest?.allowMultipleTabs);
           }}
         />
         {/* SoqlExecutor 全局副作用：只挂载一次，避免多实例常驻挂载导致重复监听/轮询。 */}

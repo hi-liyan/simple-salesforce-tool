@@ -44,11 +44,7 @@ export function SplitPaneLayout({
   // 最新草稿尺寸引用：供 pointerup 读取。
   const draftSizeRef = useRef(size);
 
-  useEffect(() => {
-    if (dragging) return;
-    setDraftSize(size);
-    draftSizeRef.current = size;
-  }, [dragging, size]);
+  const effectiveSize = dragging ? draftSize : size;
 
   useEffect(() => {
     if (!dragging) return;
@@ -56,14 +52,7 @@ export function SplitPaneLayout({
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
     document.body.style.cursor = direction === "horizontal" ? "col-resize" : "row-resize";
-
-    const handlePointerMove = (event: PointerEvent) => {
-      const currentAxis = direction === "horizontal" ? event.clientX : event.clientY;
-      const delta = currentAxis - startAxisRef.current;
-      const clamped = Math.max(minSize, Math.min(maxSize, Math.round(startSizeRef.current + delta)));
-      draftSizeRef.current = clamped;
-      setDraftSize(clamped);
-    };
+    document.body.dataset.resizing = "true";
 
     const handlePointerUp = () => {
       setDragging(false);
@@ -71,13 +60,30 @@ export function SplitPaneLayout({
       onCommitSize(draftSizeRef.current);
     };
 
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.buttons === 0) {
+        handlePointerUp();
+        return;
+      }
+      const currentAxis = direction === "horizontal" ? event.clientX : event.clientY;
+      const delta = currentAxis - startAxisRef.current;
+      const clamped = Math.max(minSize, Math.min(maxSize, Math.round(startSizeRef.current + delta)));
+      draftSizeRef.current = clamped;
+      setDraftSize(clamped);
+    };
+
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("blur", handlePointerUp);
     return () => {
+      delete document.body.dataset.resizing;
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("blur", handlePointerUp);
     };
   }, [direction, dragging, maxSize, minSize, onCommitSize]);
 
@@ -90,7 +96,7 @@ export function SplitPaneLayout({
           {/* 主面板容器。 */}
           <div
             className="min-h-0 min-w-0 shrink-0 overflow-hidden"
-            style={isHorizontal ? { width: draftSize } : { height: draftSize }}
+            style={isHorizontal ? { width: effectiveSize } : { height: effectiveSize }}
           >
             {primary}
           </div>
@@ -101,7 +107,9 @@ export function SplitPaneLayout({
             onPointerDown={(event) => {
               event.preventDefault();
               startAxisRef.current = isHorizontal ? event.clientX : event.clientY;
-              startSizeRef.current = draftSize;
+              startSizeRef.current = effectiveSize;
+              draftSizeRef.current = effectiveSize;
+              setDraftSize(effectiveSize);
               setDragging(true);
             }}
             className={`group relative shrink-0 select-none ${

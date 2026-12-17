@@ -77,3 +77,8 @@ button:disabled {
   width: 0;
   height: 0;
 }
+
+/* 拖拽分栏/面板调整尺寸期间禁用 iframe 鼠标事件，防止跨域 iframe 吞掉 pointerup 导致鼠标粘连。 */
+body[data-resizing="true"] iframe {
+  pointer-events: none !important;
+}

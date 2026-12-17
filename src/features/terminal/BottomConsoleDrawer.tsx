@@ -138,6 +138,7 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
     document.body.style.cursor = "row-resize";
+    document.body.dataset.resizing = "true";
     setResizing(true);
 
     const applyHeightToDom = (height: number) => {
@@ -145,7 +146,31 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
       sectionRef.current.style.height = `${height}px`;
     };
 
+    const onPointerUp = () => {
+      if (resizeFrameRef.current !== null) {
+        window.cancelAnimationFrame(resizeFrameRef.current);
+        resizeFrameRef.current = null;
+      }
+      delete document.body.dataset.resizing;
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("blur", onPointerUp);
+
+      applyHeightToDom(latestHeight);
+      setResizing(false);
+      setDrawerHeight(latestHeight);
+      void api.setAppSetting(CONSOLE_HEIGHT_SETTING_KEY, String(latestHeight)).catch(() => {});
+      viewportRef.current?.fitActiveTerminal(false);
+    };
+
     const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.buttons === 0) {
+        onPointerUp();
+        return;
+      }
       const delta = startY - moveEvent.clientY;
       latestHeight = Math.round(Math.min(maxAllowed, Math.max(MIN_CONSOLE_HEIGHT, startHeight + delta)));
       drawerHeightRef.current = latestHeight;
@@ -156,27 +181,10 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
       });
     };
 
-    const onPointerUp = () => {
-      if (resizeFrameRef.current !== null) {
-        window.cancelAnimationFrame(resizeFrameRef.current);
-        resizeFrameRef.current = null;
-      }
-      document.body.style.userSelect = prevUserSelect;
-      document.body.style.cursor = prevCursor;
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
-
-      applyHeightToDom(latestHeight);
-      setResizing(false);
-      setDrawerHeight(latestHeight);
-      void api.setAppSetting(CONSOLE_HEIGHT_SETTING_KEY, String(latestHeight)).catch(() => {});
-      viewportRef.current?.fitActiveTerminal(false);
-    };
-
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("blur", onPointerUp);
   }, []);
 
   // 关闭单个终端 Tab 并回收后端 PTY。
