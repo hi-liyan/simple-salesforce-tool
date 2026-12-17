@@ -288,8 +288,33 @@ async function main() {
     applyTheme(ctx.initialTheme);
     ctx.theme.onChange(applyTheme);
     syncExport();
+
+    // 统一响应冷启动 launchParams 与已打开 Tab 的热更新参数。
+    let launchedWithParams = false;
+    ctx.lifecycle.onLaunch((launch) => {
+      if (!launch || typeof launch !== "object") return;
+      const text =
+        typeof launch.text === "string"
+          ? launch.text
+          : typeof launch.url === "string"
+            ? launch.url
+            : typeof launch.input === "string"
+              ? launch.input
+              : "";
+      if (!text) return;
+      launchedWithParams = true;
+      edited = true;
+      applyDraft({
+        ...saved,
+        inputText: text,
+        options: normalizeOptions({ ...saved.options, ...launch })
+      });
+      input.focus();
+    });
+    ctx.lifecycle.onBeforeClose(() => clearTimeout(previewTimer));
+
     saved = normalizeState(await ctx.storage.get(STORAGE_KEY));
-    if (!edited) applyDraft(saved);
+    if (!edited && !launchedWithParams) applyDraft(saved);
     storageReady = true;
     renderHistory();
     byId("storageStatus").textContent = "仅保存到本机";
