@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Save, TerminalSquare } from "lucide-react";
 import { api } from "../../../api";
+import { Select } from "../../../components/Select";
 import type { TerminalShellOption } from "../../../types";
 
 // 匹配绝对路径或命令名后缀。
@@ -93,18 +94,18 @@ export function TerminalSettingsSection() {
       <div className="space-y-3 rounded-xl border border-base-300/80 bg-base-200/20 p-3.5">
         <div>
           <label className="mb-1 block text-[12px] font-medium text-neutral">首选 Shell</label>
-          <select
-            className="select select-bordered select-sm w-full rounded-lg text-[12px]"
+          <Select
+            size="md"
+            className="w-full"
             value={shellCommand}
             disabled={loading}
-            onChange={(event) => setShellCommand(event.target.value)}
-          >
-            {options.map((opt) => (
-              <option key={opt.command} value={opt.command}>
-                {opt.label} ({opt.command})
-              </option>
-            ))}
-          </select>
+            options={options.map((opt) => ({
+              value: opt.command,
+              label: `${opt.label} (${opt.command})`
+            }))}
+            onChange={setShellCommand}
+            ariaLabel="首选 Shell"
+          />
         </div>
 
         <p className="text-[11px] text-neutral/60">

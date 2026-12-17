@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { Clipboard, X } from "lucide-react";
 import { api } from "../../api";
+import { Select } from "../../components/Select";
 import type {
   TerminalCommandGroup,
   TerminalCommandGroupUpsertPayload,
@@ -223,17 +224,14 @@ export function CommandEditorModal({ target, groups, onClose, onSaved }: Command
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-neutral/75">所属分组</label>
-                <select
-                  className="select select-bordered select-sm w-full rounded-lg"
+                <Select
+                  size="md"
+                  className="w-full"
                   value={groupId}
-                  onChange={(event) => setGroupId(event.target.value)}
-                >
-                  {groups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
+                  options={groups.map((group) => ({ value: group.id, label: group.name }))}
+                  onChange={setGroupId}
+                  ariaLabel="所属分组"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-neutral/75">命令名称</label>

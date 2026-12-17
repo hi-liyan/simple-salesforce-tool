@@ -1,4 +1,5 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Select } from "../../components/Select";
 import type { TableColumnSpec, TableForeignKeySpec } from "../../types";
 
 const FK_ACTIONS = ["RESTRICT", "CASCADE", "SET NULL", "NO ACTION"];
@@ -97,19 +98,18 @@ export function ForeignKeysEditorTab({
                       />
                     </td>
                     <td>
-                      <select
-                        className="select select-bordered select-xs w-full font-mono"
+                      <Select
+                        size="xs"
+                        className="w-full font-mono"
                         value={fk.column}
                         disabled={dropped}
-                        onChange={(e) => updateFk(idx, { column: e.target.value })}
-                      >
-                        <option value="">选择列</option>
-                        {columnNames.map((col) => (
-                          <option key={col} value={col}>
-                            {col}
-                          </option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: "", label: "选择列" },
+                          ...columnNames.map((col) => ({ value: col, label: col }))
+                        ]}
+                        onChange={(next) => updateFk(idx, { column: next })}
+                        ariaLabel="外键列"
+                      />
                     </td>
                     <td>
                       <input
@@ -132,32 +132,26 @@ export function ForeignKeysEditorTab({
                       />
                     </td>
                     <td>
-                      <select
-                        className="select select-bordered select-xs w-full font-mono"
+                      <Select
+                        size="xs"
+                        className="w-full font-mono"
                         value={fk.onDelete}
                         disabled={dropped}
-                        onChange={(e) => updateFk(idx, { onDelete: e.target.value })}
-                      >
-                        {FK_ACTIONS.map((act) => (
-                          <option key={act} value={act}>
-                            {act}
-                          </option>
-                        ))}
-                      </select>
+                        options={FK_ACTIONS.map((act) => ({ value: act, label: act }))}
+                        onChange={(next) => updateFk(idx, { onDelete: next })}
+                        ariaLabel="ON DELETE"
+                      />
                     </td>
                     <td>
-                      <select
-                        className="select select-bordered select-xs w-full font-mono"
+                      <Select
+                        size="xs"
+                        className="w-full font-mono"
                         value={fk.onUpdate}
                         disabled={dropped}
-                        onChange={(e) => updateFk(idx, { onUpdate: e.target.value })}
-                      >
-                        {FK_ACTIONS.map((act) => (
-                          <option key={act} value={act}>
-                            {act}
-                          </option>
-                        ))}
-                      </select>
+                        options={FK_ACTIONS.map((act) => ({ value: act, label: act }))}
+                        onChange={(next) => updateFk(idx, { onUpdate: next })}
+                        ariaLabel="ON UPDATE"
+                      />
                     </td>
                     <td className="text-center">
                       <button

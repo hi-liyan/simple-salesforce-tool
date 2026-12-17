@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
+import { Select } from "../../../../components/Select";
 import {
   ChevronLeft,
   Clipboard,
@@ -493,22 +494,21 @@ export function QrCodeTool({ onBack }: QrCodeToolProps) {
                 <label className="form-control min-w-0">
                   {/* 参数标题：说明纠错级别。 */}
                   <span className="mb-1 text-[12px] text-neutral/60">纠错级别</span>
-                  <select
-                    // 纠错级别选择框。
+                  <Select
+                    size="md"
+                    className="h-10 w-full rounded-xl"
                     value={options.errorCorrectionLevel}
-                    className="select select-bordered select-sm h-10 min-h-10 rounded-xl text-[12px]"
-                    onChange={(event) => {
+                    options={ERROR_CORRECTION_LEVEL_OPTIONS.map((item) => ({
+                      value: item.value,
+                      label: item.label
+                    }))}
+                    onChange={(next) => {
                       patchOptions({
-                        errorCorrectionLevel: event.target.value as QrCodeErrorCorrectionLevel
+                        errorCorrectionLevel: next as QrCodeErrorCorrectionLevel
                       }); // 切换容错级别后立即写回持久化状态。
                     }}
-                  >
-                    {ERROR_CORRECTION_LEVEL_OPTIONS.map((item) => (
-                      <option key={item.value} value={item.value}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="纠错级别"
+                  />
                 </label>
                 <label className="form-control min-w-0">
                   {/* 参数标题：说明边距。 */}

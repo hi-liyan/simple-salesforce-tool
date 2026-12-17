@@ -14,6 +14,7 @@ import {
   X
 } from "lucide-react";
 import { api } from "../../api";
+import { Select } from "../../components/Select";
 import { getDataSourceDriver, listDataSourceDrivers } from "../../drivers/registry";
 import type { ConnectionCommonMeta, DataSourceDriver, DriverConnectionField } from "../../drivers/types";
 import type { SalesforceSource } from "../../types";
@@ -255,18 +256,15 @@ export function SourceConnectionModal({
             })}
           </div>
         ) : field.type === "select" && field.options ? (
-          <select
-            className="select select-bordered select-sm w-full rounded-lg text-[12px]"
+          <Select
+            size="md"
+            className="w-full"
             value={value}
             disabled={disabled}
-            onChange={(event) => setFieldValues((prev) => ({ ...prev, [field.key]: event.target.value }))}
-          >
-            {field.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={field.options.map((opt) => ({ value: opt.value, label: opt.label }))}
+            onChange={(next) => setFieldValues((prev) => ({ ...prev, [field.key]: next }))}
+            ariaLabel={field.label}
+          />
         ) : (
           <div className="relative">
             <input
@@ -435,20 +433,23 @@ export function SourceConnectionModal({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-neutral/75">环境标识</label>
-                    <select
-                      className="select select-bordered select-sm w-full rounded-lg text-[12px]"
+                    <Select
+                      size="md"
+                      className="w-full"
                       value={commonMeta.environment}
-                      onChange={(event) =>
+                      options={[
+                        { value: "default", label: "开发 / 默认 (default)" },
+                        { value: "staging", label: "预发 / 测试 (staging)" },
+                        { value: "prod", label: "生产环境 (prod)" }
+                      ]}
+                      onChange={(next) =>
                         setCommonMeta((prev) => ({
                           ...prev,
-                          environment: event.target.value as ConnectionCommonMeta["environment"]
+                          environment: next as ConnectionCommonMeta["environment"]
                         }))
                       }
-                    >
-                      <option value="default">开发 / 默认 (default)</option>
-                      <option value="staging">预发 / 测试 (staging)</option>
-                      <option value="prod">生产环境 (prod)</option>
-                    </select>
+                      ariaLabel="环境标识"
+                    />
                   </div>
                 </div>
 

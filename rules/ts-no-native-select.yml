@@ -1,0 +1,13 @@
+# 禁止在业务与通用组件中使用原生 <select> 元素。
+# 统一复用 src/components/Select.tsx，保持全应用一致的视觉风格与浮层交互。
+id: ts-no-native-select
+language: tsx
+files:
+  - src/**/*.tsx
+ignores:
+  # Glide Data Grid Canvas 覆盖层编辑器依赖原生节点焦点机制，避免 Portal 触发外部失焦关闭。
+  - src/components/DataGrid/editors/**/*.tsx
+rule:
+  pattern: <select $$$>$$$</select>
+message: "禁止使用原生 <select> 元素，请统一复用 src/components/Select.tsx 中的 <Select /> 组件。"
+severity: error

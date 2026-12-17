@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Plus, Save, Sparkles, Star, Trash2, Wifi } from "lucide-react";
 import { aiApi } from "../../../api/ai";
+import { Select } from "../../../components/Select";
 import { useAiStore } from "../../../store/useAiStore";
 import type { AiConfigView } from "../../../types/ai";
 
@@ -203,11 +204,12 @@ export function LlmSettingsSection() {
           </div>
           <div>
             <label className="mb-1 block text-[12px] font-medium text-neutral">提供商预设</label>
-            <select
-              className="select select-bordered select-sm w-full rounded-lg text-[12px]"
+            <Select
+              size="md"
+              className="w-full"
               value={provider}
-              onChange={(e) => {
-                const next = e.target.value;
+              options={PROVIDER_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+              onChange={(next) => {
                 setProvider(next);
                 const preset = PROVIDER_PRESETS.find((p) => p.value === next);
                 if (preset) {
@@ -218,13 +220,8 @@ export function LlmSettingsSection() {
                   }
                 }
               }}
-            >
-              {PROVIDER_PRESETS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+              ariaLabel="提供商预设"
+            />
           </div>
         </div>
 

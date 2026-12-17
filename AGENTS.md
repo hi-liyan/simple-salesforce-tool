@@ -35,6 +35,7 @@
 - **连接表单 Schema 驱动**：所有数据源的新建、编辑与复制**必须**统一复用 `src/features/source-manager/SourceConnectionModal.tsx`；各驱动的连接字段、默认值、密钥回填（`extractFormValues`）与 Payload 构造（`buildPayload`）**必须**声明在 `DataSourceDriver.connectionSchema` 中，**严禁**在侧边栏、设置页或其它业务组件中自建连接弹窗或硬编码表单。
 - **DataGrid 抽象与大字段按需加载**：表格组件仅允许通过 `gridAdapter` 与 `displayTimezone` 消费主键解析、空值文本、草稿值编解码、字段编辑器与右键菜单，保持数据源无关性。查询列表中的超大文本 / BLOB 字段（超过 `MAX_INLINE_CELL_CHARS = 4096` 字符）**必须**在后端驱动层截断为预览并附加 `__truncatedFields` 元信息；前端展示截断标识并禁止行内覆写，由用户触发时通过 `DataSourceDriver::read_cell_full_value` 按主键按需拉取完整内容。
 - **DataGrid 顶部工具条与右键菜单统一**：数据查询页与 SQL 控制台结果区等所有表格视图**必须**统一复用 `src/components/DataGrid/components/toolbar/` 中的 `DataGridToolbar` 与统一图标语义（`Save` 提交变更、`Undo2` 放弃、`FileCode2` 预览 SQL、`Filter` 筛选、`Download` 导出、`Code2` 表结构 DDL、`Columns3` 字段列表），**禁止**用 `Play` 表示保存变更或使用纯英文大写文字块按钮。所有新增右键菜单**必须**统一通过 `src/components/context-menu`（`useContextMenu` / `openContextMenu`）唤起，禁止自建菜单或新增旧版 `ContextMenu.tsx` 引用。
+- **全局 Select 控件统一**：前端业务与常规 UI 中**严禁**使用原生 `<select>` 标签（已由 `rules/ts-no-native-select.yml` 强制拦截），必须统一复用 `src/components/Select.tsx` 中的 `<Select />` 组件（除 Glide Data Grid Canvas 覆盖编辑器外）。
 
 ### 2. UI 风格、窗口与布局约束
 - **视觉规范**：全面采用 **Islands 大圆角浮岛风格**（浅灰画布底壳 + 白色大圆角浮岛卡片 `rounded-xl`/`12px` + `6px–8px` 呼吸间隙 + `1px` 极细边框）。

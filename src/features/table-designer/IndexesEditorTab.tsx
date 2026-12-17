@@ -1,4 +1,5 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Select } from "../../components/Select";
 import type { TableColumnSpec, TableIndexSpec } from "../../types";
 
 type IndexesEditorTabProps = {
@@ -116,16 +117,19 @@ export function IndexesEditorTab({
                       />
                     </td>
                     <td>
-                      <select
-                        className="select select-bordered select-xs w-full font-mono"
+                      <Select
+                        size="xs"
+                        className="w-full font-mono"
                         value={item.indexType || "BTREE"}
                         disabled={dropped}
-                        onChange={(e) => updateIndex(idx, { indexType: e.target.value })}
-                      >
-                        <option value="BTREE">BTREE</option>
-                        <option value="HASH">HASH</option>
-                        <option value="FULLTEXT">FULLTEXT</option>
-                      </select>
+                        options={[
+                          { value: "BTREE", label: "BTREE" },
+                          { value: "HASH", label: "HASH" },
+                          { value: "FULLTEXT", label: "FULLTEXT" }
+                        ]}
+                        onChange={(next) => updateIndex(idx, { indexType: next })}
+                        ariaLabel="索引类型"
+                      />
                     </td>
                     <td>
                       <div className="flex flex-wrap gap-1 py-0.5">

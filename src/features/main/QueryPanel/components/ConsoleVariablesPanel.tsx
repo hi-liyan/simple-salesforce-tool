@@ -1,4 +1,5 @@
 import { AlertTriangle, Braces, RotateCcw, Trash2, X } from "lucide-react";
+import { Select } from "../../../../components/Select";
 import type { ConsoleVariableLogicalType, DataSourceDriver } from "../../../../drivers/types.ts";
 import type { ConsoleManualVariableEntry } from "../../../../store/useSoqlExecutorStore.ts";
 import type { ObjectDescribe } from "../../../../types/index.ts";
@@ -150,26 +151,29 @@ export function ConsoleVariablesPanel({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <select
-                          className="h-5 rounded border border-base-300 bg-base-100 px-1 text-[10.5px] text-neutral/80 outline-none focus:border-primary"
+                        <Select
+                          size="xs"
                           value={typeValue}
-                          onChange={(event) =>
+                          options={[
+                            {
+                              value: "auto",
+                              label: `Auto${expectedType !== "unknown" ? ` (${TYPE_BADGE_LABELS[expectedType]})` : ""}`
+                            },
+                            { value: "string", label: "String" },
+                            { value: "number", label: "Number" },
+                            { value: "boolean", label: "Boolean" },
+                            { value: "date", label: "Date" },
+                            { value: "datetime", label: "DateTime" }
+                          ]}
+                          onChange={(next) =>
                             onChangeManualVariable(occ.name, {
                               ...entry,
-                              typeOverride: event.target.value as ConsoleManualVariableEntry["typeOverride"]
+                              typeOverride: next as ConsoleManualVariableEntry["typeOverride"]
                             })
                           }
                           title="指定变量数据类型"
-                        >
-                          <option value="auto">
-                            Auto{expectedType !== "unknown" ? ` (${TYPE_BADGE_LABELS[expectedType]})` : ""}
-                          </option>
-                          <option value="string">String</option>
-                          <option value="number">Number</option>
-                          <option value="boolean">Boolean</option>
-                          <option value="date">Date</option>
-                          <option value="datetime">DateTime</option>
-                        </select>
+                          ariaLabel="变量数据类型"
+                        />
                         {isOverriding && (
                           <button
                             type="button"

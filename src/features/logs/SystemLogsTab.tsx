@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { RefreshCw, Search, X } from "lucide-react";
+import { Select } from "../../components/Select";
 import { useSystemLogsQuery } from "../../queries/salesforce";
 import type { SystemLogEntry } from "../../types";
 import {
@@ -38,16 +39,18 @@ export function SystemLogsTab() {
     <div className="flex h-full min-h-0 flex-col">
       {/* 筛选与分页工具栏。 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-base-300/80 bg-base-200/25 px-3 py-2 text-[12px]">
-        <select
-          className="select select-bordered select-xs rounded-lg"
+        <Select
+          size="sm"
           value={levelFilter}
-          onChange={(event) => setLevelFilter(event.target.value)}
-        >
-          <option value="">全部级别</option>
-          <option value="INFO">INFO</option>
-          <option value="WARN">WARN</option>
-          <option value="ERROR">ERROR</option>
-        </select>
+          options={[
+            { value: "", label: "全部级别" },
+            { value: "INFO", label: "INFO" },
+            { value: "WARN", label: "WARN" },
+            { value: "ERROR", label: "ERROR" }
+          ]}
+          onChange={setLevelFilter}
+          ariaLabel="筛选日志级别"
+        />
 
         <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-base-300 bg-base-100 px-2 py-1 text-[11px]">
           <input

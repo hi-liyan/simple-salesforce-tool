@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Play, Table2, X } from "lucide-react";
 import { api } from "../../api";
+import { Select } from "../../components/Select";
 import type { TableStructureSpec } from "../../types";
 import { ColumnsEditorTab } from "./ColumnsEditorTab";
 import { IndexesEditorTab } from "./IndexesEditorTab";
@@ -214,27 +215,33 @@ export function TableDesignerModal({
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-medium text-neutral/70">存储引擎</span>
-            <select
-              className="select select-bordered select-xs font-mono"
+            <Select
+              size="xs"
+              className="w-full font-mono"
               value={draftSpec.engine}
-              onChange={(e) => setDraftSpec((prev) => ({ ...prev, engine: e.target.value }))}
-            >
-              <option value="InnoDB">InnoDB</option>
-              <option value="MyISAM">MyISAM</option>
-              <option value="MEMORY">MEMORY</option>
-            </select>
+              options={[
+                { value: "InnoDB", label: "InnoDB" },
+                { value: "MyISAM", label: "MyISAM" },
+                { value: "MEMORY", label: "MEMORY" }
+              ]}
+              onChange={(next) => setDraftSpec((prev) => ({ ...prev, engine: next }))}
+              ariaLabel="存储引擎"
+            />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-medium text-neutral/70">字符集</span>
-            <select
-              className="select select-bordered select-xs font-mono"
+            <Select
+              size="xs"
+              className="w-full font-mono"
               value={draftSpec.charset}
-              onChange={(e) => setDraftSpec((prev) => ({ ...prev, charset: e.target.value }))}
-            >
-              <option value="utf8mb4">utf8mb4</option>
-              <option value="utf8">utf8</option>
-              <option value="latin1">latin1</option>
-            </select>
+              options={[
+                { value: "utf8mb4", label: "utf8mb4" },
+                { value: "utf8", label: "utf8" },
+                { value: "latin1", label: "latin1" }
+              ]}
+              onChange={(next) => setDraftSpec((prev) => ({ ...prev, charset: next }))}
+              ariaLabel="字符集"
+            />
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-[11px] font-medium text-neutral/70">表注释</span>

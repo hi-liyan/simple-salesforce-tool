@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Copy, Download, RefreshCw, Search, ShieldAlert, X } from "lucide-react";
 import { api } from "../../api";
+import { Select } from "../../components/Select";
 import type { SalesforceSource } from "../../types";
 
 // SQL 执行审计条目（与后端 SqlExecutionAuditEntry 对齐）。
@@ -92,29 +93,29 @@ export function SqlAuditTab({ sources }: SqlAuditTabProps) {
     <div className="flex h-full min-h-0 flex-col">
       {/* 筛选工具栏。 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-base-300/80 bg-base-200/25 px-3 py-2 text-[12px]">
-        <select
-          className="select select-bordered select-xs rounded-lg"
+        <Select
+          size="sm"
           value={sourceFilter}
-          onChange={(event) => setSourceFilter(event.target.value)}
-        >
-          <option value="">全部数据源</option>
-          {sources.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "全部数据源" },
+            ...sources.map((s) => ({ value: s.id, label: s.name }))
+          ]}
+          onChange={setSourceFilter}
+          ariaLabel="筛选数据源"
+        />
 
-        <select
-          className="select select-bordered select-xs rounded-lg"
+        <Select
+          size="sm"
           value={opSourceFilter}
-          onChange={(event) => setOpSourceFilter(event.target.value)}
-        >
-          <option value="">全部来源</option>
-          <option value="console">控制台 (console)</option>
-          <option value="datagrid_commit">表格提交 (datagrid)</option>
-          <option value="ai_tool">AI 工具 (ai_tool)</option>
-        </select>
+          options={[
+            { value: "", label: "全部来源" },
+            { value: "console", label: "控制台 (console)" },
+            { value: "datagrid_commit", label: "表格提交 (datagrid)" },
+            { value: "ai_tool", label: "AI 工具 (ai_tool)" }
+          ]}
+          onChange={setOpSourceFilter}
+          ariaLabel="筛选操作来源"
+        />
 
         <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-base-300 bg-base-100 px-2 py-1 text-[11px]">
           <input

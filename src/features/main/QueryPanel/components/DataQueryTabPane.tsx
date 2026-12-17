@@ -6,6 +6,7 @@ import { DataGrid } from "../../../../components/DataGrid";
 import { DataGridToolbar } from "../../../../components/DataGrid/components/toolbar";
 import { DataExportModal } from "../../../data-export/DataExportModal";
 import { NoticeAlert } from "../../../../components/NoticeAlert";
+import { Select } from "../../../../components/Select";
 import { SoqlMonacoEditor } from "../../../../components/SoqlMonacoEditor";
 import { api } from "../../../../api";
 import { getDataSourceDriver } from "../../../../drivers/registry";
@@ -1939,15 +1940,18 @@ export function DataQueryTabPane({
                 {/* 字段搜索栏：可按名称/标签或数据类型过滤当前对象字段。 */}
                 <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2">
                   {/* 搜索模式选择器。 */}
-                  <select
-                    className="select select-bordered select-xs w-[120px]"
+                  <Select
+                    size="sm"
+                    className="w-[120px]"
                     value={fieldSearchMode}
-                    onChange={(event) => setFieldSearchMode(event.target.value as "nameOrLabel" | "dataType")}
+                    options={[
+                      { value: "nameOrLabel", label: "名称/Label" },
+                      { value: "dataType", label: "数据类型" }
+                    ]}
+                    onChange={(next) => setFieldSearchMode(next as "nameOrLabel" | "dataType")}
                     disabled={!activeTab.describe || activeTab.describe.fields.length === 0}
-                  >
-                    <option value="nameOrLabel">名称/Label</option>
-                    <option value="dataType">数据类型</option>
-                  </select>
+                    ariaLabel="字段搜索模式"
+                  />
                   {/* 搜索关键词输入框。 */}
                   <label className="input input-bordered input-xs flex h-7 flex-1 items-center gap-1">
                     <Search size={12} className="text-neutral/60" />
