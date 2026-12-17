@@ -42,6 +42,10 @@ let saving = false;
 let fetching = false;
 let presets = [];
 let tasks = [];
+/** 最近一次读取到的可用 Profile 列表。 */
+let availableProfiles = [];
+/** 下拉菜单是否展开。 */
+let profileMenuOpen = false;
 /** 按 taskId 缓存游标与插件侧解析后的增量状态。 */
 const parsedByTaskId = new Map();
 let selectedId = "";
@@ -219,19 +223,74 @@ async function stopTask(task, control) {
   }
 }
 
+/** 渲染自定义 Profile 下拉菜单，替代原生 datalist 黑色模糊弹层。 */
+function renderProfileMenu(filterText = "") {
+  const menu = byId("profileMenu");
+  const inputEl = byId("profile");
+  const current = inputEl.value.trim();
+  const q = filterText.trim().toLowerCase();
+  const matched = q
+    ? availableProfiles.filter((name) => name.toLowerCase().includes(q))
+    : availableProfiles;
+
+  const items = [];
+  const defaultBtn = node("button", "留空（由 AWS CLI 默认解析）", "combo-item");
+  defaultBtn.type = "button";
+  defaultBtn.dataset.empty = "true";
+  defaultBtn.setAttribute("role", "option");
+  defaultBtn.setAttribute("aria-selected", current === "" ? "true" : "false");
+  defaultBtn.addEventListener("click", () => {
+    inputEl.value = "";
+    setProfileMenuOpen(false);
+    renderEndpoint();
+    inputEl.focus();
+  });
+  items.push(defaultBtn);
+
+  for (const name of matched) {
+    const item = node("button", name, "combo-item");
+    item.type = "button";
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", current === name ? "true" : "false");
+    item.addEventListener("click", () => {
+      inputEl.value = name;
+      setProfileMenuOpen(false);
+      renderEndpoint();
+      inputEl.focus();
+    });
+    items.push(item);
+  }
+
+  if (availableProfiles.length === 0) {
+    items.push(node("div", "暂无缓存列表，点击右侧「读取 Profile」获取", "combo-empty"));
+  } else if (matched.length === 0) {
+    items.push(node("div", "无匹配项，将直接使用当前输入值", "combo-empty"));
+  }
+
+  menu.replaceChildren(...items);
+}
+
+/** 开关自定义 Profile 下拉菜单。 */
+function setProfileMenuOpen(open, filterText = "") {
+  profileMenuOpen = open;
+  const menu = byId("profileMenu");
+  const inputEl = byId("profile");
+  inputEl.setAttribute("aria-expanded", open ? "true" : "false");
+  menu.hidden = !open;
+  if (open) {
+    renderProfileMenu(filterText);
+  }
+}
+
 /** 展示最近的活动和已完成任务。 */
 function renderTasks() {
   const latestProfilesTask = tasks.find(
     (row) => row._meta?.kind === "profiles" && row.phase === "exited" && row.exitCode === 0
   );
-  const latestProfiles = latestProfilesTask ? parsedByTaskId.get(latestProfilesTask.id)?.profiles ?? [] : [];
-  byId("profiles").replaceChildren(
-    ...latestProfiles.map((value) => {
-      const item = node("option", "");
-      item.value = value;
-      return item;
-    })
-  );
+  availableProfiles = latestProfilesTask ? parsedByTaskId.get(latestProfilesTask.id)?.profiles ?? [] : [];
+  if (profileMenuOpen) {
+    renderProfileMenu(byId("profile").value);
+  }
   byId("sessionEmpty").hidden = tasks.length > 0;
   const active = tasks.filter((row) => ["starting", "running", "stopping"].includes(row.phase));
   const recent = tasks.filter((row) => !active.includes(row)).slice(0, 8);
@@ -252,12 +311,18 @@ function renderTasks() {
       const target =
         meta?.kind === "tunnel" ? `127.0.0.1:${meta.localPort} → ${meta.host}:${meta.remotePort} · ` : "";
       const profile = meta?.kind !== "profiles" ? `${meta?.profile ?? "CLI 默认解析"} · ` : "";
-      const detail =
-        parsed?.errorHint && (task.phase === "failed" || (task.phase === "exited" && task.exitCode !== 0))
-          ? parsed.errorHint
-          : task.phase === "running" && parsed?.tunnelReady
-            ? "本地监听已就绪；数据库仍需单独认证。"
-            : task.message;
+      let detail = task.message;
+      if (parsed?.errorHint && (task.phase === "failed" || (task.phase === "exited" && task.exitCode !== 0))) {
+        detail = parsed.errorHint;
+      } else if (task.phase === "running" && parsed?.tunnelReady) {
+        detail = "本地监听已就绪；数据库仍需单独认证。";
+      } else if (meta?.kind === "identity" && task.phase === "exited" && task.exitCode === 0 && parsed?.account) {
+        detail = `${parsed.account} · ${parsed.arn}`;
+      } else if (meta?.kind === "profiles" && task.phase === "exited" && task.exitCode === 0) {
+        detail = parsed?.profiles?.length
+          ? `已读取 ${parsed.profiles.length} 个 Profile：${parsed.profiles.join(", ")}`
+          : "未发现已配置的 Profile。";
+      }
       text.append(title, node("p", `${target}${profile}${detail}`, "hint"));
       row.append(text);
       if (["starting", "running", "stopping"].includes(task.phase)) {
@@ -365,6 +430,26 @@ function bind() {
   byId("identity").onclick = () => void startTask({ kind: "identity", ...scope(byId("profile").value, byId("region").value) });
   byId("reset").onclick = () => applyPreset({ profile: byId("profile").value, remotePort: 3306, localPort: 3305 });
   for (const id of ["profile", "region", "localPort"]) byId(id).addEventListener("input", renderEndpoint);
+
+  // 自定义 Profile 下拉交互：点击、输入过滤、失焦与 Esc 关闭。
+  const profileInput = byId("profile");
+  const profileToggle = byId("profileToggle");
+  profileInput.addEventListener("focus", () => setProfileMenuOpen(true, profileInput.value));
+  profileInput.addEventListener("input", () => setProfileMenuOpen(true, profileInput.value));
+  profileInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setProfileMenuOpen(false);
+  });
+  profileToggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setProfileMenuOpen(!profileMenuOpen, "");
+    if (profileMenuOpen) profileInput.focus();
+  });
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (target instanceof Node && !byId("profileMenu").contains(target) && target !== profileInput && target !== profileToggle) {
+      setProfileMenuOpen(false);
+    }
+  });
 }
 
 /** 非阻塞加载现有配置和状态；权限不可用时只禁用对应功能。 */

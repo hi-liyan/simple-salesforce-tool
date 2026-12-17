@@ -20,8 +20,11 @@
       <div class="bar"><h2 id="identityTitle">登录身份</h2><button id="configure" type="button" disabled>新建 SSO Profile</button></div>
       <div class="identity controls">
         <label for="profile">AWS CLI Profile（可选）
-          <input id="profile" list="profiles" maxlength="128" placeholder="留空由 AWS CLI 解析" autocomplete="off" />
-          <datalist id="profiles"></datalist>
+          <div class="combobox">
+            <input id="profile" maxlength="128" placeholder="留空由 AWS CLI 解析" autocomplete="off" aria-expanded="false" aria-controls="profileMenu" />
+            <button id="profileToggle" class="combo-toggle" type="button" aria-label="展开 Profile 列表" tabindex="-1">▾</button>
+            <div id="profileMenu" class="combo-menu" role="listbox" hidden></div>
+          </div>
         </label>
         <button id="profilesButton" type="button" disabled>读取 Profile</button>
         <button id="login" class="primary" type="button" disabled>SSO 登录</button>
