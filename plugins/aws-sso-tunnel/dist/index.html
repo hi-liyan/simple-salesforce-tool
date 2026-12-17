@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AWS SSO 与数据库隧道</title>
+  <!-- 所有静态资源随插件安装包分发，不依赖 CDN。 -->
+  <link rel="stylesheet" href="./styles.css" />
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <main class="workspace">
+    <!-- 标题与连接提示共用单一浮岛。 -->
+    <header class="section masthead">
+      <div><p class="eyebrow">AWS · SESSION MANAGER</p><h1>AWS SSO 与数据库隧道</h1></div>
+      <p id="status" class="status" role="status">正在连接宿主…</p>
+    </header>
+    <!-- 身份独立于转发预设，可不传 Profile 并按实际身份核验。 -->
+    <section class="section" aria-labelledby="identityTitle">
+      <div class="bar"><h2 id="identityTitle">登录身份</h2><button id="configure" type="button" disabled>新建 SSO Profile</button></div>
+      <div class="identity controls">
+        <label for="profile">AWS CLI Profile（可选）
+          <input id="profile" list="profiles" maxlength="128" placeholder="留空由 AWS CLI 解析" autocomplete="off" />
+          <datalist id="profiles"></datalist>
+        </label>
+        <button id="profilesButton" type="button" disabled>读取 Profile</button>
+        <button id="login" class="primary" type="button" disabled>SSO 登录</button>
+        <button id="identity" type="button" disabled>核验身份</button>
+      </div>
+      <p class="hint">新建 Profile 时，浏览器授权后回到集成终端选择获授的账户和角色。不改变数据库账号权限。</p>
+      <p id="caller" class="detail" role="status" hidden></p>
+    </section>
+    <!-- 左侧为结构化转发表单，右侧为本机保存的目标预设。 -->
+    <div class="columns">
+      <section class="section" aria-labelledby="tunnelTitle">
+        <div class="bar"><h2 id="tunnelTitle">转发目标</h2><button id="reset" type="button">新建预设</button></div>
+        <form id="tunnelForm">
+          <div class="fields">
+            <label class="wide" for="name">预设名称<input id="name" maxlength="80" placeholder="例如：Staging MySQL" /></label>
+            <label for="region">节点 Region<input id="region" required maxlength="40" placeholder="ap-northeast-1" spellcheck="false" /></label>
+            <label for="target">SSM 托管节点<input id="target" required maxlength="32" placeholder="i-… 或 mi-…" spellcheck="false" /></label>
+            <label class="wide" for="host">远端数据库主机<input id="host" required maxlength="253" placeholder="db.example.com" spellcheck="false" /></label>
+            <label for="remotePort">远端端口<input id="remotePort" type="number" min="1" max="65535" required value="3306" /></label>
+            <label for="localPort">本地端口<input id="localPort" type="number" min="1" max="65535" required value="3305" /></label>
+          </div>
+          <div class="bar actions">
+            <p id="endpoint" class="hint">本地连接：127.0.0.1:3305</p>
+            <div class="buttons"><button id="save" type="button" disabled>保存预设</button><button id="start" class="primary" type="submit" disabled>启动转发</button></div>
+          </div>
+        </form>
+      </section>
+      <section class="section presets" aria-labelledby="presetsTitle">
+        <div class="bar"><h2 id="presetsTitle">已保存预设</h2><span id="presetCount" class="hint"></span></div>
+        <p id="presetEmpty" class="hint">可以为不同数据库或角色分别保存配置。</p>
+        <ul id="presetList" class="list"></ul>
+      </section>
+    </div>
+    <!-- 这里显示宿主状态，不显示终端原始输出。 -->
+    <section class="section" aria-labelledby="sessionsTitle">
+      <div class="bar"><h2 id="sessionsTitle">会话与最近任务</h2><span id="pollStatus" class="hint"></span></div>
+      <p id="sessionEmpty" class="hint">启动后在这里查看登录和隧道状态。关闭插件标签页不会中断已建立的隧道。</p>
+      <ul id="sessions" class="list"></ul>
+    </section>
+  </main>
+</body>
+</html>

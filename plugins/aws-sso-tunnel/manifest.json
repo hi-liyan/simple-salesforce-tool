@@ -1,0 +1,14 @@
+{
+  "id": "com.datastudio.aws-sso-tunnel",
+  "name": "AWS SSO 与数据库隧道",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "description": "配置 AWS SSO 身份，使用可选 Profile 管理 SSM 数据库端口转发。",
+  "author": "DataStudio",
+  "category": "database",
+  "mountTargets": ["workspace-tab"],
+  "allowMultipleTabs": false,
+  "permissions": ["storage", "cli:exec", "terminal:send"],
+  "cliBinaries": ["aws"],
+  "entry": "dist/index.html"
+}
