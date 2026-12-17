@@ -14,6 +14,8 @@ export type ToolbarButtonProps = {
   disabled?: boolean;
   // 点击回调。
   onClick?: () => void;
+  // 鼠标按下回调（如用于阻止编辑器工具条抢占焦点）。
+  onMouseDown?: React.MouseEventHandler<HTMLButtonElement>;
   // 图标节点（推荐 14–15px lucide-react）。
   icon: React.ReactNode;
   // 可选简短文字标签（如 “保存 (3)”）。
@@ -47,6 +49,7 @@ export function ToolbarButton({
   tone = "default",
   disabled = false,
   onClick,
+  onMouseDown,
   icon,
   label,
   badge,
@@ -63,6 +66,7 @@ export function ToolbarButton({
         disabled={disabled}
         aria-label={ariaLabel || title}
         onClick={onClick}
+        onMouseDown={onMouseDown}
         className={`inline-flex shrink-0 items-center justify-center rounded-md text-[11.5px] font-medium whitespace-nowrap transition-colors focus:outline-none disabled:pointer-events-none disabled:opacity-35 ${sizeClass} ${toneClass} ${className}`.trim()}
       >
         <span className="inline-flex shrink-0 items-center justify-center">{icon}</span>

@@ -6,6 +6,7 @@ import {
   PAGE_SIZE_PRESET_VALUES,
   resolveQueryPageSizeOption
 } from "../../logic/queryPagination.ts";
+import { Select } from "../../../Select.tsx";
 import { ToolbarButton } from "./ToolbarButton.tsx";
 
 export type DataGridPaginationProps = {
@@ -101,11 +102,20 @@ export function DataGridPagination({
           aria-label="自定义每页条数"
         />
       ) : (
-        <select
-          className="select select-bordered select-xs h-6 min-h-[24px] w-[70px] rounded-md border-base-300 bg-base-100 px-1.5 text-[11.5px] font-medium text-neutral focus:border-primary focus:outline-none"
+        <Select
+          size="sm"
           value={pageSizeOption.kind === "custom" ? CUSTOM_PAGE_SIZE_OPTION : String(pageSizeOption.value)}
-          onChange={(event) => {
-            const nextValue = event.target.value;
+          options={[
+            ...PAGE_SIZE_PRESET_VALUES.map((value) => ({
+              value: String(value),
+              label: String(value)
+            })),
+            ...(pageSizeOption.kind === "custom"
+              ? [{ value: CUSTOM_PAGE_SIZE_OPTION, label: String(pageSizeOption.value) }]
+              : []),
+            { value: CUSTOM_PAGE_SIZE_OPTION, label: "自定义..." }
+          ]}
+          onChange={(nextValue) => {
             if (!onPageSizeChange) return;
             if (nextValue === CUSTOM_PAGE_SIZE_OPTION) {
               setCustomDraft(String(pageSizeOption.value));
@@ -115,16 +125,10 @@ export function DataGridPagination({
             onPageSizeChange(normalizeQueryPageSize(Number(nextValue), pageSizeOption.value)); // 行内注释：预设值直接归一化回写。
           }}
           title="每页显示条数"
-          aria-label="每页显示条数"
-        >
-          {PAGE_SIZE_PRESET_VALUES.map((value) => (
-            <option key={`page-size-${value}`} value={value}>
-              {value}
-            </option>
-          ))}
-          {pageSizeOption.kind === "custom" && <option value={CUSTOM_PAGE_SIZE_OPTION}>{pageSizeOption.value}</option>}
-          <option value={CUSTOM_PAGE_SIZE_OPTION}>自定义...</option>
-        </select>
+          ariaLabel="每页显示条数"
+          className="w-[70px]"
+          minMenuWidth={104}
+        />
       )}
       <div className="mx-1 inline-flex items-center gap-1 whitespace-nowrap tabular-nums">
         <span className="font-semibold text-neutral">{paginationState.rangeLabel}</span>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, RotateCcw } from "lucide-react";
+import { Check, ListChecks, RotateCcw } from "lucide-react";
+import { Select, type SelectOption } from "../../../Select.tsx";
 import { ToolbarButton } from "./ToolbarButton.tsx";
 import { ToolbarGroup } from "./ToolbarGroup.tsx";
 
@@ -14,6 +15,8 @@ export type DataGridTransactionConfig = {
   inTransaction: boolean;
   // 已写入事务但未提交的语句数。
   uncommittedCount: number;
+  // 可选：未提交 SQL 摘要列表（传入时支持点击查看语句清单弹层）。
+  uncommittedSqls?: string[];
   // 事务请求处理中。
   busy?: boolean;
   // 切换事务模式。
@@ -24,20 +27,7 @@ export type DataGridTransactionConfig = {
   onRollback: () => void;
 };
 
-type TransactionModeOption = {
-  // 模式值。
-  value: TransactionModeValue;
-  // 紧凑按钮展示文案。
-  shortLabel: string;
-  // 菜单标题。
-  label: string;
-  // 菜单说明。
-  description: string;
-  // 状态指示点样式。
-  dotClass: string;
-};
-
-const TRANSACTION_MODE_OPTIONS: TransactionModeOption[] = [
+const TRANSACTION_MODE_OPTIONS: SelectOption<TransactionModeValue>[] = [
   {
     value: "auto",
     shortLabel: "Auto",
@@ -68,44 +58,29 @@ type TransactionControlProps = {
   loading?: boolean;
 };
 
-// 统一 DataGrid 交互式事务控件：自定义下拉菜单 + 提交/回滚按钮，避免原生 select 箭头错位。
+// 统一 DataGrid 交互式事务控件：复用全局 Select + 提交/回滚/未提交语句弹层按钮。
 export function TransactionControl({ transaction, loading = false }: TransactionControlProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const [logPos, setLogPos] = useState<{ left: number; top: number } | null>(null);
+  const logTriggerRef = useRef<HTMLDivElement | null>(null);
+  const logPanelRef = useRef<HTMLDivElement | null>(null);
 
   const currentOption =
     TRANSACTION_MODE_OPTIONS.find((item) => item.value === transaction.mode) || TRANSACTION_MODE_OPTIONS[0];
   const modeSwitchDisabled = loading || Boolean(transaction.busy) || transaction.inTransaction;
 
-  // 打开模式下拉菜单并基于按钮计算浮层坐标（Portal 渲染避免被横向滚动容器裁剪）。
-  const toggleMenu = () => {
-    if (modeSwitchDisabled) return;
-    if (menuOpen) {
-      setMenuOpen(false);
-      return;
-    }
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) {
-      setMenuPos({
-        left: Math.min(rect.left, Math.max(8, window.innerWidth - 248)),
-        top: rect.bottom + 4
-      });
-    }
-    setMenuOpen(true);
-  };
-
-  // 点击外部或按 Esc 关闭菜单。
+  // 点击外部或按 Esc 关闭未提交语句弹层。
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!logOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setMenuOpen(false);
+      if (logTriggerRef.current?.contains(target) || logPanelRef.current?.contains(target)) {
+        return;
+      }
+      setLogOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape") setLogOpen(false);
     };
     window.addEventListener("mousedown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
@@ -113,28 +88,40 @@ export function TransactionControl({ transaction, loading = false }: Transaction
       window.removeEventListener("mousedown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [menuOpen]);
+  }, [logOpen]);
+
+  // 打开或收起未提交语句清单弹层。
+  const toggleLog = () => {
+    if (logOpen) {
+      setLogOpen(false);
+      return;
+    }
+    const rect = logTriggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      setLogPos({
+        left: Math.min(rect.left, Math.max(8, window.innerWidth - 328)),
+        top: rect.bottom + 4
+      });
+    }
+    setLogOpen(true);
+  };
 
   return (
     <ToolbarGroup highlighted={transaction.inTransaction}>
-      <button
-        ref={triggerRef}
-        type="button"
+      <Select
+        size="sm"
+        value={transaction.mode}
+        options={TRANSACTION_MODE_OPTIONS}
         disabled={modeSwitchDisabled}
-        onClick={toggleMenu}
-        aria-label="事务模式"
-        aria-expanded={menuOpen}
+        ariaLabel="事务模式"
+        minMenuWidth={240}
         title={
           transaction.inTransaction
             ? `当前处于 ${currentOption.label} 未提交事务，请先提交或回滚`
             : `事务模式：${currentOption.label}（点击切换）`
         }
-        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-base-300/80 bg-base-100 px-2 text-[11.5px] font-medium text-neutral whitespace-nowrap transition-colors hover:bg-base-200/70 focus:outline-none disabled:cursor-not-allowed disabled:opacity-65"
-      >
-        <span className={`h-2 w-2 shrink-0 rounded-full ${currentOption.dotClass}`} />
-        <span>{currentOption.shortLabel}</span>
-        <ChevronDown size={12} className="shrink-0 text-neutral/55" />
-      </button>
+        onChange={transaction.onChangeMode}
+      />
 
       {transaction.inTransaction && (
         <>
@@ -154,45 +141,56 @@ export function TransactionControl({ transaction, loading = false }: Transaction
             label="回滚"
             onClick={transaction.onRollback}
           />
+          {transaction.uncommittedSqls && (
+            <div ref={logTriggerRef} className="inline-flex">
+              <ToolbarButton
+                title="查看未提交事务语句清单"
+                tone={logOpen ? "active" : "default"}
+                icon={<ListChecks size={13} />}
+                onClick={toggleLog}
+              />
+            </div>
+          )}
         </>
       )}
 
-      {menuOpen &&
-        menuPos &&
+      {logOpen &&
+        logPos &&
+        transaction.uncommittedSqls &&
         typeof document !== "undefined" &&
         createPortal(
           <div
-            ref={menuRef}
-            style={{ left: menuPos.left, top: menuPos.top }}
-            className="fixed z-[160] w-[240px] rounded-xl border border-base-300 bg-base-100 p-1 shadow-xl"
+            ref={logPanelRef}
+            style={{ left: logPos.left, top: logPos.top }}
+            className="fixed z-[160] w-[320px] rounded-xl border border-base-300 bg-base-100 p-2.5 shadow-xl"
           >
-            {TRANSACTION_MODE_OPTIONS.map((opt) => {
-              const selected = opt.value === transaction.mode;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    if (!selected) {
-                      transaction.onChangeMode(opt.value);
-                    }
-                  }}
-                  className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                    selected ? "bg-primary/10 text-primary" : "text-neutral hover:bg-base-200/80"
-                  }`}
-                >
-                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${opt.dotClass}`} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1 text-[12px] font-medium">
-                      <span>{opt.label}</span>
-                      {selected && <Check size={12} className="shrink-0" />}
-                    </div>
-                    <p className="mt-0.5 text-[10.5px] leading-snug text-neutral/60">{opt.description}</p>
+            <div className="mb-1.5 flex items-center justify-between border-b border-base-200 pb-1">
+              <span className="text-[11.5px] font-semibold text-neutral">
+                未提交事务语句 ({transaction.uncommittedSqls.length})
+              </span>
+              <button
+                type="button"
+                className="text-[11px] text-neutral/60 hover:text-neutral"
+                onClick={() => setLogOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            {transaction.uncommittedSqls.length === 0 ? (
+              <div className="py-2 text-[11px] text-neutral/60">当前会话已开启事务，暂无写操作记录。</div>
+            ) : (
+              <div className="max-h-44 space-y-1 overflow-y-auto font-mono text-[11px] text-neutral/80">
+                {transaction.uncommittedSqls.map((sql, idx) => (
+                  <div
+                    key={`${idx}-${sql.slice(0, 16)}`}
+                    className="truncate rounded bg-base-200/60 px-2 py-1"
+                    title={sql}
+                  >
+                    {idx + 1}. {sql}
                   </div>
-                </button>
-              );
-            })}
+                ))}
+              </div>
+            )}
           </div>,
           document.body
         )}

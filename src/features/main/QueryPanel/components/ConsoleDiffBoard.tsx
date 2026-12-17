@@ -5,15 +5,21 @@ import {
   Eye,
   GitCompareArrows,
   Layers,
+  Lock,
   Pin,
   PinOff,
   Play,
-  RotateCcw,
   Save,
   Table2,
-  Trash2
+  Trash2,
+  Undo2
 } from "lucide-react";
 import { DataGrid } from "../../../../components/DataGrid";
+import {
+  ToolbarButton,
+  ToolbarDivider,
+  ToolbarGroup
+} from "../../../../components/DataGrid/components/toolbar";
 import type { DataGridDiffOverlay, DataGridDiffRowStatus } from "../../../../components/DataGrid/types";
 import type { GridAdapter } from "../../../../drivers/types";
 import type { ObjectDescribe, QueryResult } from "../../../../types";
@@ -264,83 +270,70 @@ export function ConsoleDiffBoard({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Diff 控制台顶部统一工具栏。 */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-base-300 bg-base-200/40 px-3 py-1.5 text-[11.5px]">
-        {/* 重新执行并对比按钮。 */}
-        <button
-          type="button"
-          className="btn btn-primary btn-xs"
-          disabled={loading}
-          onClick={onRerunAll}
-          title="重新执行当前编辑器 SQL 并与基线对比"
-        >
-          <Play size={11} />
-          <span>{baseline ? "重新执行并对比" : "重新执行"}</span>
-        </button>
+      {/* Diff 控制台顶部统一工具栏：对齐 DataGridToolbar 的分组、高度与按钮语义。 */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-base-300 bg-base-100 px-2.5">
+        <div className="flex min-w-max items-center">
+          {/* 分组 ①：执行与对比基线 */}
+          <ToolbarGroup>
+            <ToolbarButton
+              title="重新执行当前编辑器 SQL 并与基线对比"
+              tone="primary"
+              disabled={loading}
+              icon={<Play size={13} />}
+              label={baseline ? "重跑对比" : "重新执行"}
+              onClick={onRerunAll}
+            />
+            <ToolbarButton
+              title="将当前查询结果锁定为对比基线"
+              tone={baseline ? "default" : "active"}
+              disabled={loading}
+              icon={<Pin size={13} />}
+              label={baseline ? "更新基线" : "设为基线"}
+              onClick={onPinBaseline}
+            />
+            {baseline && (
+              <ToolbarButton
+                title="清除当前对比基线"
+                disabled={loading}
+                icon={<PinOff size={13} />}
+                label="清除基线"
+                onClick={onClearBaseline}
+              />
+            )}
+          </ToolbarGroup>
 
-        {/* 设为/更新基线按钮。 */}
-        <button
-          type="button"
-          className={`btn btn-xs ${baseline ? "btn-outline" : "btn-secondary"}`}
-          disabled={loading}
-          onClick={onPinBaseline}
-          title="将当前查询结果锁定为对比基线"
-        >
-          <Pin size={11} />
-          <span>{baseline ? "更新基线" : "设为基线"}</span>
-        </button>
+          <ToolbarDivider />
 
-        {baseline && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs text-neutral/70"
-            onClick={onClearBaseline}
-            title="清除当前对比基线"
-          >
-            <PinOff size={11} />
-            <span>清除基线</span>
-          </button>
-        )}
-
-        <div className="mx-1 h-3.5 w-[1px] bg-base-300" />
-
-        {/* 仅看变化行开关。 */}
-        <button
-          type="button"
-          className={`btn btn-xs ${showChangedOnly ? "btn-accent" : "btn-ghost"}`}
-          disabled={!baseline}
-          onClick={() => setShowChangedOnly((prev) => !prev)}
-          title="仅展示新增、修改或删除的数据行"
-        >
-          <Eye size={11} />
-          <span>仅看变化行</span>
-        </button>
-
-        {/* 分表同屏 / 单表合并切换。 */}
-        <div className="join">
-          <button
-            type="button"
-            className={`btn join-item btn-xs ${viewMode === "stacked" ? "btn-active" : "btn-ghost"}`}
-            onClick={() => setViewMode("stacked")}
-            title="按表分区同屏展示（支持独立列头与行内编辑）"
-          >
-            <Layers size={11} />
-            <span>分表同屏</span>
-          </button>
-          <button
-            type="button"
-            className={`btn join-item btn-xs ${viewMode === "merged" ? "btn-active" : "btn-ghost"}`}
-            onClick={() => setViewMode("merged")}
-            title="将所有查询结果合并到同一个 DataGrid 表格中展示"
-          >
-            <Table2 size={11} />
-            <span>单表合并</span>
-          </button>
+          {/* 分组 ②：筛选与展示模式 */}
+          <ToolbarGroup>
+            <ToolbarButton
+              title="仅展示新增、修改或删除的数据行"
+              tone={showChangedOnly ? "active" : "default"}
+              disabled={!baseline}
+              icon={<Eye size={13} />}
+              label="仅看变化行"
+              onClick={() => setShowChangedOnly((prev) => !prev)}
+            />
+            <ToolbarButton
+              title="按表分区同屏展示（支持独立列头与行内编辑）"
+              tone={viewMode === "stacked" ? "active" : "default"}
+              icon={<Layers size={13} />}
+              label="分表同屏"
+              onClick={() => setViewMode("stacked")}
+            />
+            <ToolbarButton
+              title="将所有查询结果合并到同一个 DataGrid 表格中展示"
+              tone={viewMode === "merged" ? "active" : "default"}
+              icon={<Table2 size={13} />}
+              label="单表合并"
+              onClick={() => setViewMode("merged")}
+            />
+          </ToolbarGroup>
         </div>
 
-        {/* 汇总 Diff 统计徽标。 */}
+        {/* 右侧汇总 Diff 统计徽标。 */}
         {baseline && (
-          <div className="ml-auto flex items-center gap-1.5 text-[11px]">
+          <div className="flex min-w-max shrink-0 items-center gap-1.5 text-[11px]">
             <span className="text-neutral/60">
               基线 {new Date(baseline.capturedAt).toLocaleTimeString([], { hour12: false })}
             </span>
@@ -459,50 +452,43 @@ export function ConsoleDiffBoard({
                     </div>
                   )}
 
-                  {/* 可编辑状态与行内提交操作。 */}
+                  {/* 可编辑状态与统一行内提交操作（复用 ToolbarButton / ToolbarGroup）。 */}
                   <div className="ml-auto flex items-center gap-1.5">
                     {item.editability.editable ? (
                       <>
-                        <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10.5px] text-sky-700">
-                          可编辑
-                        </span>
                         {selectedIds.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-xs text-rose-600"
+                          <ToolbarButton
+                            title={`标记或取消标记选中行为待删除（${selectedIds.length}）`}
+                            tone="danger"
+                            icon={<Trash2 size={13} />}
+                            badge={selectedIds.length}
                             onClick={() => onToggleDeleteSelected(stmtIdx)}
-                            title="标记或取消标记选中行为待删除"
-                          >
-                            <Trash2 size={11} />
-                            <span>删行 ({selectedIds.length})</span>
-                          </button>
+                          />
                         )}
                         {item.dirtyCount > 0 && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-xs"
+                          <ToolbarGroup highlighted>
+                            <ToolbarButton
+                              title="放弃该区块全部未提交变更"
+                              tone="warning"
+                              icon={<Undo2 size={13} />}
                               onClick={() => onDiscardBlockChanges(stmtIdx)}
-                            >
-                              <RotateCcw size={11} />
-                              <span>放弃</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-xs"
+                            />
+                            <ToolbarButton
+                              title={`保存该区块 ${item.dirtyCount} 项变更`}
+                              tone="primary"
+                              icon={<Save size={13} />}
+                              label={`保存 (${item.dirtyCount})`}
                               onClick={() => onSaveBlockChanges(stmtIdx)}
-                            >
-                              <Save size={11} />
-                              <span>保存 ({item.dirtyCount})</span>
-                            </button>
-                          </>
+                            />
+                          </ToolbarGroup>
                         )}
                       </>
                     ) : (
                       <span
-                        className="rounded bg-base-200 px-1.5 py-0.5 text-[10.5px] text-neutral/60"
+                        className="inline-flex items-center gap-1 rounded-md bg-base-200/80 px-1.5 py-0.5 text-[10.5px] text-neutral/60"
                         title={item.editability.readonlyReason}
                       >
+                        <Lock size={10} />
                         只读
                       </span>
                     )}
