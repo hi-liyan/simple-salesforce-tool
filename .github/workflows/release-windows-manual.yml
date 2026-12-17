@@ -1,6 +1,14 @@
-name: Manual Release Windows
+# Windows 自动/手动发布工作流（原 Manual Release Windows）：
+# - 支持 push 到主干/开发分支自动触发，也保留 workflow_dispatch 手动触发
+# - 自动检测自上次发布 Tag 以来的前后端文件变更：仅文档等非应用代码变更时跳过发布；仅前端变更时跳过后端检查并复用 Rust 缓存
+name: Release Windows
 
 on:
+  push:
+    branches:
+      - main
+      - master
+      - dev
   workflow_dispatch:
     inputs:
       bump:
@@ -14,13 +22,98 @@ on:
           - minor
           - major
 
+# 同分支连续推送时排队执行，避免版本号与 Tag 写入冲突
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
 # 需要写入仓库代码（回写版本号、打 Tag）以及创建 GitHub Release
 permissions:
   contents: write
 
 jobs:
+  # 第一阶段：在轻量 Linux runner 上检测前后端变更，避免纯文档改动浪费 Windows 构建资源
+  detect-changes:
+    name: Detect Frontend & Backend Changes
+    runs-on: ubuntu-latest
+    # 跳过由版本回写自身产生的提交，防止循环触发
+    if: "!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(release):')"
+    outputs:
+      should_release: ${{ steps.filter.outputs.should_release }}
+      frontend_changed: ${{ steps.filter.outputs.frontend_changed }}
+      backend_changed: ${{ steps.filter.outputs.backend_changed }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch all tags
+        run: git fetch --tags --force
+
+      - name: Analyze changed files since last release
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手动触发：默认执行完整前后端构建与发布"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
+            echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 优先与最近一个语义化发布 Tag 对比，确保多次提交累积的后端改动不会被漏掉
+          LATEST_TAG=$(git tag -l "v*" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -n "$LATEST_TAG" ]; then
+            BASE_REF="$LATEST_TAG"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ] && [ -n "${{ github.event.before }}" ]; then
+            BASE_REF="${{ github.event.before }}"
+          else
+            echo "未找到历史基准，执行全量构建"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "frontend_changed=true" >> "$GITHUB_OUTPUT"
+            echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "变更对比范围: ${BASE_REF}..HEAD"
+          CHANGED_FILES=$(git diff --name-only "$BASE_REF" HEAD || true)
+          echo "变更文件列表:"
+          echo "$CHANGED_FILES"
+
+          FRONTEND_CHANGED=false
+          BACKEND_CHANGED=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              src/*|index.html|package.json|pnpm-lock.yaml|vite.config.*|tsconfig*.json|tailwind.config.*|postcss.config.*)
+                FRONTEND_CHANGED=true
+                ;;
+              src-tauri/*)
+                BACKEND_CHANGED=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          if [ "$FRONTEND_CHANGED" = "true" ] || [ "$BACKEND_CHANGED" = "true" ]; then
+            SHOULD_RELEASE=true
+          else
+            SHOULD_RELEASE=false
+          fi
+
+          echo "检测结果 -> frontend_changed=${FRONTEND_CHANGED}, backend_changed=${BACKEND_CHANGED}, should_release=${SHOULD_RELEASE}"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "frontend_changed=${FRONTEND_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "backend_changed=${BACKEND_CHANGED}" >> "$GITHUB_OUTPUT"
+
+  # 第二阶段：仅在前后端存在实际变更时执行 Windows 打包与发布
   build-and-release-windows:
     name: Build & Release Windows
+    needs: detect-changes
+    if: needs.detect-changes.outputs.should_release == 'true'
     runs-on: windows-latest
 
     steps:
@@ -32,6 +125,12 @@ jobs:
 
       - name: Fetch all tags
         run: git fetch --tags --force
+
+      - name: Print build scope
+        shell: pwsh
+        run: |
+          Write-Host "frontend_changed=${{ needs.detect-changes.outputs.frontend_changed }}"
+          Write-Host "backend_changed=${{ needs.detect-changes.outputs.backend_changed }}"
 
       # 2. 安装 pnpm、Node.js 与 Rust 工具链
       - name: Setup pnpm
@@ -58,16 +157,32 @@ jobs:
         id: prepare
         shell: pwsh
         run: |
+          $bump = "${{ inputs.bump }}"
+          if ([string]::IsNullOrWhiteSpace($bump)) {
+            $bump = "auto"
+          }
           node .github/scripts/prepare-release.mjs `
-            --bump "${{ inputs.bump }}" `
+            --bump $bump `
             --repo "${{ github.repository }}" `
             --notes-file "release-notes.md"
 
-      # 4. 安装前端依赖并构建 Windows 安装包（MSI + NSIS EXE）
+      # 4. 安装前端依赖；仅在后端发生变更时额外执行后端编译检查，随后构建 Windows 安装包
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Windows Tauri bundles
+      - name: Check backend (Rust changed)
+        if: needs.detect-changes.outputs.backend_changed == 'true'
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows Tauri bundles (Backend changed - full build)
+        if: needs.detect-changes.outputs.backend_changed == 'true'
+        run: pnpm tauri build --bundles msi,nsis
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Build Windows Tauri bundles (Frontend only - reuse Rust cache)
+        if: needs.detect-changes.outputs.backend_changed != 'true'
         run: pnpm tauri build --bundles msi,nsis
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
