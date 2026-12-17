@@ -35,6 +35,7 @@ pub const ALLOWED_PLUGIN_PERMISSIONS: &[&str] = &[
     "network:http",
     "network:lan-receiver",
     "terminal:send",
+    "cli:exec",
     "ai:provider",
 ];
 
@@ -125,6 +126,9 @@ pub struct ExternalPluginManifest {
     /// 声明访问的外部网络域名白名单（仅在授予 `network:http` 时生效）。
     #[serde(default)]
     pub network_domains: Vec<String>,
+    /// 声明允许通过 `cli:exec` 调用的本地可执行程序白名单（仅允许纯程序名）。
+    #[serde(default)]
+    pub cli_binaries: Vec<String>,
     /// 插件入口 HTML 相对路径（默认 `dist/index.html`）。
     #[serde(default = "default_entry")]
     pub entry: String,
@@ -693,6 +697,79 @@ fn validate_network_domains(domains: &[String]) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 禁止通过 `cli:exec` 直接声明的 Shell 与通用脚本宿主程序名（全小写匹配）。
+const FORBIDDEN_CLI_BINARIES: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
+    "wscript",
+    "wscript.exe",
+    "cscript",
+    "cscript.exe",
+    "mshta",
+    "mshta.exe",
+    "rundll32",
+    "rundll32.exe",
+    "regsvr32",
+    "regsvr32.exe",
+    "env",
+    "sudo",
+    "su",
+];
+
+/// 校验单个受控 CLI 可执行程序名：仅允许纯程序名，禁止路径穿越、空格与 Shell 解释器。
+pub(crate) fn validate_cli_binary_name(raw: &str) -> Result<(), AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(AppError::Biz(format!("非法 cliBinaries 条目长度: {raw}")));
+    }
+    if trimmed.starts_with('-')
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(AppError::Biz(format!(
+            "非法 cliBinaries 条目（仅允许纯程序名，禁止路径与特殊字符）: {raw}"
+        )));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if FORBIDDEN_CLI_BINARIES.contains(&lower.as_str()) {
+        return Err(AppError::Biz(format!(
+            "禁止在 cliBinaries 中声明 Shell 或高危脚本解释器: {raw}"
+        )));
+    }
+    Ok(())
+}
+
+/// 校验 `cli:exec` 权限与 `cliBinaries` 白名单的一致性。
+fn validate_cli_binaries(permissions: &[String], cli_binaries: &[String]) -> Result<(), AppError> {
+    let has_cli_exec = permissions.iter().any(|p| p == "cli:exec");
+    if has_cli_exec && cli_binaries.is_empty() {
+        return Err(AppError::Biz(
+            "声明了 cli:exec 权限的插件必须在 manifest.cliBinaries 中明确声明允许调用的程序名"
+                .to_string(),
+        ));
+    }
+    for binary in cli_binaries {
+        validate_cli_binary_name(binary)?;
+    }
+    Ok(())
+}
+
 /// 校验 `manifest.json` 必填字段、权限枚举、MCP 工具声明与入口文件存在性。
 fn validate_manifest(
     manifest: &ExternalPluginManifest,
@@ -718,6 +795,7 @@ fn validate_manifest(
         }
     }
     validate_network_domains(&manifest.network_domains)?;
+    validate_cli_binaries(&manifest.permissions, &manifest.cli_binaries)?;
 
     if let Some(schema) = &manifest.launch_params_schema {
         if !schema.is_object() {

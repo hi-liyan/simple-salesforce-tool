@@ -116,9 +116,12 @@ pub async fn install_plugin_package_bytes(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let plugins_root = resolve_plugins_root(&app)?;
-        PluginPackageService::new(&state.storage, plugins_root)
+        let record = PluginPackageService::new(&state.storage, plugins_root)
             .install_package_bytes(&bytes, approved_permissions)
-            .map_err(AppError::to_string_error)
+            .map_err(AppError::to_string_error)?;
+        // 升级或重新授权后，旧版本的任务不再继续运行。
+        state.plugin_cli_tasks.stop_owner(Some(&record.plugin_id));
+        Ok(record)
     })
     .await
     .map_err(|e| format!("后台任务执行失败: {e}"))?
@@ -134,9 +137,12 @@ pub async fn install_plugin_package(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let plugins_root = resolve_plugins_root(&app)?;
-        PluginPackageService::new(&state.storage, plugins_root)
+        let record = PluginPackageService::new(&state.storage, plugins_root)
             .install_package_file(&package_path, approved_permissions)
-            .map_err(AppError::to_string_error)
+            .map_err(AppError::to_string_error)?;
+        // 文件路径安装与字节安装采用相同的任务撤销规则。
+        state.plugin_cli_tasks.stop_owner(Some(&record.plugin_id));
+        Ok(record)
     })
     .await
     .map_err(|e| format!("后台任务执行失败: {e}"))?
@@ -186,7 +192,11 @@ pub async fn set_installed_plugin_enabled(
         let plugins_root = resolve_plugins_root(&app)?;
         PluginPackageService::new(&state.storage, plugins_root)
             .set_enabled(&plugin_id, enabled)
-            .map_err(AppError::to_string_error)
+            .map_err(AppError::to_string_error)?;
+        if !enabled {
+            state.plugin_cli_tasks.stop_owner(Some(&plugin_id));
+        }
+        Ok(())
     })
     .await
     .map_err(|e| format!("后台任务执行失败: {e}"))?
@@ -204,7 +214,9 @@ pub async fn uninstall_plugin(
         let plugins_root = resolve_plugins_root(&app)?;
         PluginPackageService::new(&state.storage, plugins_root)
             .uninstall(&plugin_id, keep_data.unwrap_or(false))
-            .map_err(AppError::to_string_error)
+            .map_err(AppError::to_string_error)?;
+        state.plugin_cli_tasks.stop_owner(Some(&plugin_id));
+        Ok(())
     })
     .await
     .map_err(|e| format!("后台任务执行失败: {e}"))?

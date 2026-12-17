@@ -21,6 +21,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 portable-pty = "0.8"
+process-wrap = { version = "10.0.2", default-features = false, features = ["std", "creation-flags", "job-object", "process-group"] }
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 local-ip-address = "0.6"
@@ -55,3 +56,6 @@ unused_imports = "warn"
 [lints.clippy]
 # 启用 clippy 默认警告组，保证基础代码质量。
 all = { level = "warn", priority = -1 }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }

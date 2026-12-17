@@ -6,6 +6,7 @@ pub mod config_repo;
 pub mod log_repo;
 pub mod metadata_repo;
 pub mod migrations;
+pub mod plugin_audit_repo;
 pub mod plugin_repo;
 pub mod pragma;
 pub mod saved_sql_repo;

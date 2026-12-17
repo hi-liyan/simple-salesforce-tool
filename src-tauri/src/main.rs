@@ -135,6 +135,7 @@ fn main() {
                 export_cancels: Mutex::new(HashMap::new()),
                 backup_cancels: Mutex::new(HashMap::new()),
                 terminal_sessions: Mutex::new(HashMap::new()),
+                plugin_cli_tasks: Default::default(),
                 lan_file_receiver: Mutex::new(None),
                 plugin_tool_waiters: Mutex::new(HashMap::new()),
             });
@@ -260,6 +261,10 @@ fn main() {
             lan_file_receiver::clear_lan_file_receiver_files,
             commands::get_plugin_kv,
             commands::set_plugin_kv,
+            commands::start_plugin_cli_task,
+            commands::poll_plugin_cli_task,
+            commands::list_plugin_cli_tasks,
+            commands::stop_plugin_cli_task,
             commands::delete_plugin_kv,
             commands::inspect_plugin_package_bytes,
             commands::install_plugin_package_bytes,
@@ -273,6 +278,9 @@ fn main() {
             commands::list_driver_capabilities,
             commands::check_sql_safety,
             commands::list_sql_execution_audits,
+            commands::record_plugin_audit_event,
+            commands::list_plugin_audit_logs,
+            commands::clear_plugin_audit_logs,
             commands::execute_guarded_query,
             commands::execute_multi_statement_query,
             commands::cancel_query,
@@ -298,6 +306,7 @@ fn main() {
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
         ) {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                state.plugin_cli_tasks.stop_owner(None);
                 let _ = terminal::close_all_terminal_sessions(&state.terminal_sessions);
                 let _ =
                     lan_file_receiver::close_lan_file_receiver_runtime(&state.lan_file_receiver);

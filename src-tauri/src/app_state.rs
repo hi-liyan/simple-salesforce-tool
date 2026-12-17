@@ -50,6 +50,8 @@ pub struct AppState {
     pub backup_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// 终端会话池（按前端 Tab ID 持有 PTY 进程句柄）。
     pub terminal_sessions: Mutex<HashMap<String, TerminalSession>>,
+    /// 插件拥有的受控 CLI 任务，不共享交互终端进程。
+    pub plugin_cli_tasks: crate::services::plugin_cli_tasks::PluginCliTasks,
     /// 局域网文件接收服务运行时（包含端口与关闭句柄）。
     pub lan_file_receiver: Mutex<Option<LanFileReceiverRuntime>>,
     /// AI 助手调用外部插件 MCP 工具的等待信号通道（按 call_id 索引）。

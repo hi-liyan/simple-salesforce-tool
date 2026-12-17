@@ -56,6 +56,11 @@ const MIGRATIONS: &[Migration] = &[
         id: "2026-12-17-v8-ai-models-context-and-prompt-audit",
         up: migrate_v8_ai_models_context_and_prompt_audit,
     },
+    Migration {
+        version: 9,
+        id: "2026-12-17-v9-plugin-audit-logs",
+        up: migrate_v9_plugin_audit_logs,
+    },
 ];
 
 /// 执行版本化增量迁移：基于 `PRAGMA user_version` 在事务内幂等推进。
@@ -464,6 +469,38 @@ fn migrate_v8_ai_models_context_and_prompt_audit(tx: &Transaction<'_>) -> Result
     Ok(())
 }
 
+/// v9 增量迁移：新增插件权限审计表 `plugin_audit_logs`。
+fn migrate_v9_plugin_audit_logs(tx: &Transaction<'_>) -> Result<(), AppError> {
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS plugin_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plugin_id TEXT NOT NULL,
+            plugin_name TEXT NOT NULL DEFAULT '',
+            permission TEXT NOT NULL,
+            action TEXT NOT NULL,
+            risk_level TEXT NOT NULL DEFAULT 'medium',
+            target_summary TEXT NOT NULL DEFAULT '',
+            input_detail TEXT NOT NULL DEFAULT '',
+            output_detail TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'success',
+            exit_code INTEGER,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_plugin_audit_plugin_time
+        ON plugin_audit_logs(plugin_id, created_at DESC, id DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_plugin_audit_permission_time
+        ON plugin_audit_logs(permission, created_at DESC, id DESC);
+        "#,
+    )?;
+    Ok(())
+}
+
 /// 写入迁移执行日志。
 fn record_migration_log(
     tx: &Transaction<'_>,
@@ -535,7 +572,7 @@ mod tests {
         let user_version: i64 = storage
             .read(|conn| Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?))
             .unwrap();
-        assert_eq!(user_version, 8, "迁移完成后应推进到最新版本 8");
+        assert_eq!(user_version, 9, "迁移完成后应推进到最新版本 9");
 
         // 验证 V2 新建表与索引已就位，且未产生 stale backup。
         let has_stale_backup = fs::read_dir(&root)
