@@ -435,6 +435,11 @@ function PluginDetailView({
                       </code>
                     </div>
                     <p className="mt-0.5 text-[11px] text-neutral/70">{meta.description}</p>
+                    {perm === "cli:exec" && plugin.cliBinaries.length > 0 && (
+                      <p className="mt-0.5 text-[10px] text-warning">
+                        允许调用程序：{plugin.cliBinaries.join(", ")}
+                      </p>
+                    )}
                   </div>
                   <span
                     className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${granted ? "bg-success/15 text-success" : "bg-neutral/15 text-neutral/70"}`}

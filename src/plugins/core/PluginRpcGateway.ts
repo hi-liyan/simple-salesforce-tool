@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitPluginEvent, emitPluginStorageChange } from "./events.ts";
-import type { PluginNoticeTone, PluginPermission } from "./types.ts";
+import { PLUGIN_PERMISSION_META, type PluginNoticeTone, type PluginPermission } from "./types.ts";
+import { dispatchManagedCli } from "./managedCli.ts";
 
 // 单条 RPC 消息最大序列化体积（4 MiB），防止恶意/异常插件拖垮宿主线程。
 const MAX_RPC_PAYLOAD_BYTES = 4 * 1024 * 1024;
@@ -92,8 +93,43 @@ export function createPluginRpcDispatcher(params: {
     callTimestamps.push(now);
   };
 
-  const requirePermission = (perm: PluginPermission) => {
+  const recordAudit = (entry: {
+    permission: PluginPermission;
+    action: string;
+    targetSummary: string;
+    inputDetail?: string;
+    outputDetail?: string;
+    status: "success" | "failed" | "denied";
+    errorMessage?: string;
+  }) => {
+    const meta = PLUGIN_PERMISSION_META[entry.permission];
+    void invoke("record_plugin_audit_event", {
+      record: {
+        pluginId: params.pluginId,
+        pluginName: "",
+        permission: entry.permission,
+        action: entry.action,
+        riskLevel: meta?.risk || "medium",
+        targetSummary: entry.targetSummary,
+        inputDetail: entry.inputDetail || "",
+        outputDetail: entry.outputDetail || "",
+        status: entry.status,
+        exitCode: null,
+        durationMs: 0,
+        errorMessage: entry.errorMessage || ""
+      }
+    }).catch(() => {});
+  };
+
+  const requirePermission = (perm: PluginPermission, actionHint = "rpc") => {
     if (!permissionSet.has(perm)) {
+      recordAudit({
+        permission: perm,
+        action: actionHint,
+        targetSummary: `未授权尝试调用 ${actionHint}`,
+        status: "denied",
+        errorMessage: `缺少所需权限: ${perm}`
+      });
       throw new Error(`缺少所需权限: ${perm}`);
     }
   };
@@ -184,26 +220,53 @@ export function createPluginRpcDispatcher(params: {
       case "theme.getCurrent":
         return params.host.getTheme();
 
-      case "clipboard.readText":
-        requirePermission("clipboard:read");
-        return navigator.clipboard.readText();
+      case "clipboard.readText": {
+        requirePermission("clipboard:read", method);
+        const text = await navigator.clipboard.readText();
+        recordAudit({
+          permission: "clipboard:read",
+          action: method,
+          targetSummary: `读取剪贴板文本 (${text.length} 字符)`,
+          status: "success"
+        });
+        return text;
+      }
 
       case "clipboard.writeText":
-        requirePermission("clipboard:write");
+        requirePermission("clipboard:write", method);
         await navigator.clipboard.writeText(String(args.text || ""));
+        recordAudit({
+          permission: "clipboard:write",
+          action: method,
+          targetSummary: `写入剪贴板文本 (${String(args.text || "").length} 字符)`,
+          status: "success"
+        });
         return true;
 
       case "clipboard.writeImage": {
-        requirePermission("clipboard:write");
+        requirePermission("clipboard:write", method);
         const dataUrl = String(args.dataUrl || "");
         const response = await fetch(dataUrl);
         const blob = await response.blob();
         await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+        recordAudit({
+          permission: "clipboard:write",
+          action: method,
+          targetSummary: `写入剪贴板图片 (${blob.type}, ${blob.size} bytes)`,
+          status: "success"
+        });
         return true;
       }
 
       case "fs.openFile":
-        requirePermission("dialog:open");
+        requirePermission("dialog:open", method);
+        recordAudit({
+          permission: "dialog:open",
+          action: method,
+          targetSummary: "打开文件选择对话框",
+          inputDetail: JSON.stringify({ multiple: Boolean(args.multiple), filters: args.filters }),
+          status: "success"
+        });
         return params.host.openFileDialog({
           multiple: Boolean(args.multiple),
           filters: Array.isArray(args.filters)
@@ -212,7 +275,13 @@ export function createPluginRpcDispatcher(params: {
         });
 
       case "fs.saveFile":
-        requirePermission("dialog:save");
+        requirePermission("dialog:save", method);
+        recordAudit({
+          permission: "dialog:save",
+          action: method,
+          targetSummary: `保存文件对话框 (${String(args.defaultName || "export.txt")})`,
+          status: "success"
+        });
         return params.host.saveFileDialog({
           defaultName: String(args.defaultName || "export.txt"),
           contentBase64: String(args.contentBase64 || ""),
@@ -222,16 +291,35 @@ export function createPluginRpcDispatcher(params: {
         });
 
       case "workspace.getActiveSourceSummary":
-        requirePermission("workspace:read");
+        requirePermission("workspace:read", method);
+        recordAudit({
+          permission: "workspace:read",
+          action: method,
+          targetSummary: "读取当前激活数据源摘要",
+          status: "success"
+        });
         return params.host.getActiveSourceSummary();
 
       case "workspace.getActiveEditorSelection":
-        requirePermission("workspace:read");
+        requirePermission("workspace:read", method);
+        recordAudit({
+          permission: "workspace:read",
+          action: method,
+          targetSummary: "读取当前编辑器选区",
+          status: "success"
+        });
         return params.host.getActiveEditorSelection();
 
       case "workspace.insertTextToActiveEditor":
-        requirePermission("workspace:write");
+        requirePermission("workspace:write", method);
         params.host.insertTextToActiveEditor(String(args.text || ""));
+        recordAudit({
+          permission: "workspace:write",
+          action: method,
+          targetSummary: `向编辑器插入文本 (${String(args.text || "").length} 字符)`,
+          inputDetail: String(args.text || ""),
+          status: "success"
+        });
         return true;
 
       case "events.emit": {
@@ -246,16 +334,38 @@ export function createPluginRpcDispatcher(params: {
       case "capabilities.invoke": {
         const capName = String(args.capabilityName || "");
         const payload = (args.payload as Record<string, unknown>) || {};
-        if (capName === "terminal:fill-command" || capName === "terminal:run-command") {
-          requirePermission("terminal:send");
+        if (
+          capName === "terminal:fill-command" ||
+          capName === "terminal:run-command" ||
+          capName === "terminal:fill-new-tab"
+        ) {
+          requirePermission("terminal:send", capName);
           emitPluginEvent(`host:${capName}`, payload);
+          recordAudit({
+            permission: "terminal:send",
+            action: capName,
+            targetSummary: String(payload.command || capName),
+            inputDetail: JSON.stringify(payload),
+            status: "success"
+          });
           return true;
+        }
+        if (capName.startsWith("cli:")) {
+          requirePermission("cli:exec", capName);
+          return dispatchManagedCli(capName, payload, params.pluginId, params.host.confirm);
         }
         const route = CAPABILITY_ROUTES[capName];
         if (!route) {
           throw new Error(`未授权或未知的宿主能力: ${capName}`);
         }
-        requirePermission(route.permission);
+        requirePermission(route.permission, capName);
+        recordAudit({
+          permission: route.permission,
+          action: capName,
+          targetSummary: capName,
+          inputDetail: JSON.stringify(payload),
+          status: "success"
+        });
         return invoke(route.command, payload);
       }
 

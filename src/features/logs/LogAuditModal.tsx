@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { FileText, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Blocks, FileText, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { SalesforceSource } from "../../types";
 import { AiPromptAuditTab } from "./AiPromptAuditTab";
+import { PluginAuditTab } from "./PluginAuditTab";
 import { SqlAuditTab } from "./SqlAuditTab";
 import { SystemLogsTab } from "./SystemLogsTab";
 
@@ -16,7 +17,7 @@ type LogAuditModalProps = {
 
 // 统一日志与 SQL/AI 审计中心弹窗：融合 sql_execution_audit、system_logs 与 ai_prompt_audit 三视图。
 export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
-  const [activeTab, setActiveTab] = useState<"audit" | "system" | "ai-prompt">("audit");
+  const [activeTab, setActiveTab] = useState<"audit" | "system" | "ai-prompt" | "plugin-audit">("audit");
 
   if (!open) return null;
 
@@ -65,6 +66,16 @@ export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
                 <Sparkles size={13} />
                 <span>AI 提示词审计</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("plugin-audit")}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                  activeTab === "plugin-audit" ? "bg-base-100 font-semibold text-primary shadow-2xs" : "text-neutral/70 hover:text-neutral"
+                }`}
+              >
+                <Blocks size={13} />
+                <span>插件权限审计</span>
+              </button>
             </div>
           </div>
 
@@ -83,8 +94,10 @@ export function LogAuditModal({ open, onClose, sources }: LogAuditModalProps) {
             <SqlAuditTab sources={sources} />
           ) : activeTab === "system" ? (
             <SystemLogsTab />
-          ) : (
+          ) : activeTab === "ai-prompt" ? (
             <AiPromptAuditTab sources={sources} />
+          ) : (
+            <PluginAuditTab />
           )}
         </div>
       </div>

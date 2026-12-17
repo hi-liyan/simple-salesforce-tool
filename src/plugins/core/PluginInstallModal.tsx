@@ -147,6 +147,12 @@ export function PluginInstallModal({
                         允许域名：{manifest.networkDomains.join(", ")}
                       </p>
                     )}
+                    {perm === "cli:exec" && manifest.cliBinaries && manifest.cliBinaries.length > 0 && (
+                      <p className="mt-0.5 text-[10px] text-warning">
+                        <ShieldAlert size={10} className="mr-1 inline" />
+                        允许调用程序：{manifest.cliBinaries.join(", ")}
+                      </p>
+                    )}
                   </div>
                 </label>
               );

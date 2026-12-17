@@ -19,6 +19,7 @@ export type PluginPermission =
   | "network:http"
   | "network:lan-receiver"
   | "terminal:send"
+  | "cli:exec"
   | "ai:provider";
 
 // 权限风险等级。
@@ -79,6 +80,11 @@ export const PLUGIN_PERMISSION_META: Record<
     risk: "high",
     description: "向底部集成终端填入或发送命令文本。"
   },
+  "cli:exec": {
+    label: "受控本地命令行执行",
+    risk: "high",
+    description: "允许通过宿主安全沙箱调用清单中声明的指定本地 CLI 程序（不经过 Shell，需经安装审批与运行确认）。"
+  },
   "ai:provider": {
     label: "AI 能力扩展（MCP）",
     risk: "medium",
@@ -129,6 +135,7 @@ export interface ExternalPluginManifest {
   allowMultipleTabs?: boolean;
   permissions: PluginPermission[];
   networkDomains?: string[];
+  cliBinaries?: string[];
   entry: string;
   icon?: string | null;
   launchParamsSchema?: Record<string, unknown> | null;
@@ -176,6 +183,7 @@ export interface RegisteredPlugin {
   declaredPermissions: PluginPermission[];
   grantedPermissions: PluginPermission[];
   networkDomains: string[];
+  cliBinaries: string[];
   entryPath: string;
   enabled: boolean;
   mcp?: PluginMcpManifest | null;

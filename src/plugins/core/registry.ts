@@ -44,6 +44,7 @@ export function registerExternalPluginRecord(record: InstalledPluginRecord): Reg
     declaredPermissions: Array.isArray(parsedManifest.permissions) ? parsedManifest.permissions : [],
     grantedPermissions,
     networkDomains: Array.isArray(parsedManifest.networkDomains) ? parsedManifest.networkDomains : [],
+    cliBinaries: Array.isArray(parsedManifest.cliBinaries) ? parsedManifest.cliBinaries : [],
     entryPath: parsedManifest.entry || "dist/index.html",
     enabled: record.enabled,
     mcp: parsedManifest.mcp || null

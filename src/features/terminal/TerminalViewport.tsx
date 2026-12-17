@@ -30,7 +30,7 @@ type TerminalEventBridgeState = {
 // 暴露给父级抽屉的操作句柄。
 export type TerminalViewportHandle = {
   // 向当前激活终端写入命令；execute 为 true 时自动追加回车执行。
-  sendCommand: (commandText: string, execute?: boolean) => Promise<void>;
+  sendCommand: (commandText: string, execute?: boolean, newTabTitle?: string) => Promise<void>;
   // 清空当前激活终端屏幕。
   clearActiveTerminal: () => void;
   // 读取当前激活终端选中的文本。
@@ -418,11 +418,12 @@ export const TerminalViewport = forwardRef<TerminalViewportHandle, TerminalViewp
   useImperativeHandle(
     ref,
     () => ({
-      sendCommand: async (commandText: string, execute = false) => {
+      sendCommand: async (commandText: string, execute = false, newTabTitle?: string) => {
         const textToSend = execute ? `${commandText.replace(/[\r\n]+$/, "")}\r` : commandText;
         let targetTab: TerminalTab | null = activeTab;
-        if (!targetTab) {
-          const createdId = createTerminalTab();
+        // 向导始终使用新终端，不将命令写到正在运行数据库连接的 PTY。
+        if (!targetTab || newTabTitle) {
+          const createdId = createTerminalTab(undefined, newTabTitle);
           targetTab = useTerminalStore.getState().tabs.find((t) => t.id === createdId) || null;
           if (!targetTab) return;
         }

@@ -120,9 +120,19 @@ export function BottomConsoleDrawer({ open, onClose, onOpen }: BottomConsoleDraw
         void viewportRef.current?.sendCommand(cmd, false);
       }, 40);
     });
+    const unsubFillNew = subscribePluginEvent("host:terminal:fill-new-tab", (payload) => {
+      const draft = payload as { command?: string; title?: string } | null;
+      if (!draft?.command || !draft.title) return;
+      const { command, title } = draft;
+      // 只预填宿主给出的向导命令；新终端的 Enter 留给用户。
+      onOpen();
+      setHasEverOpened(true);
+      setTimeout(() => void viewportRef.current?.sendCommand(command, false, title), 40);
+    });
     return () => {
       unsubRun();
       unsubFill();
+      unsubFillNew();
     };
   }, [onOpen]);
 
